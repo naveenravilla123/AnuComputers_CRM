@@ -14,7 +14,7 @@ export async function setRecordAuditActor(tx: Prisma.TransactionClient, access: 
 export function auditedSalesWrite<T>(
   access: AuditAccess,
   write: (tx: Prisma.TransactionClient) => Promise<T>,
-  options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
+  options?: { isolationLevel?: Prisma.TransactionIsolationLevel; timeout?: number },
 ) {
   return prisma.$transaction(async tx => {
     await setRecordAuditActor(tx, access);
