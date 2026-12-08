@@ -215,3 +215,18 @@ test("audit display resolves historical email and staff identifiers without disp
     { owner: "staff:departed" });
   assert.equal(unknown.owner, "Unknown user");
 });
+
+test("integrated profile and permission-set field grants reject unknown fields and audit edits", () => {
+  const { validateSecurityFields } = load("src/lib/security-field-catalog.ts", () => metadata);
+  const fields = {
+    Customer: [
+      { key: "name", label: "Name", editable: true },
+      { key: "owner", label: "Owner", editable: false },
+    ],
+  };
+  assert.deepEqual(validateSecurityFields(["Customer:name:READ", "Customer:name:EDIT", "Customer:owner:READ"], fields),
+    ["Customer:name:READ", "Customer:name:EDIT", "Customer:owner:READ"]);
+  assert.throws(() => validateSecurityFields(["Customer:name:EDIT"], fields), /requires read/);
+  assert.throws(() => validateSecurityFields(["Customer:owner:READ", "Customer:owner:EDIT"], fields), /Invalid field/);
+  assert.throws(() => validateSecurityFields(["Customer:deletedField:READ"], fields), /Invalid field/);
+});

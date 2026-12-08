@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validSession } from "@/lib/session";
-import { normalizePermissions, staffRoles } from "@/lib/permissions";
+import { normalizePermissions, permissionCatalog, staffRoles } from "@/lib/permissions";
+
+import { currentSecurityFields, securityFieldCatalog, validateSecurityFields } from "@/lib/security-field-catalog";
 
 export const dynamic = "force-dynamic";
 const prefix = "setup.customProfile.";
@@ -13,13 +15,27 @@ const validId = (id: unknown): id is string => typeof id === "string" && /^[a-z]
 export async function GET(request: NextRequest) {
   if (!await signedIn(request)) return fail("Unauthorized", 401);
   try {
-    const settings = await prisma.businessSetting.findMany({
-      where: { OR: [{ key: { startsWith: prefix } }, { key: { startsWith: assignment } }] },
-    });
+    const [settings, fieldCatalog] = await Promise.all([
+      prisma.businessSetting.findMany({ where: { OR: [
+        { key: { startsWith: prefix } }, { key: { startsWith: assignment } },
+        { key: { startsWith: "setup.profile." } }, { key: { startsWith: "setup.fieldSecurity." } },
+      ] } }),
+      securityFieldCatalog(prisma),
+    ]);
+    const values = new Map(settings.map(row => [row.key, row.value]));
+    const grants = (key: string, fallback: unknown = []) => currentSecurityFields(values.get("setup.fieldSecurity." + key) ?? fallback, fieldCatalog);
     return NextResponse.json({
-      profiles: settings.filter(row => row.key.startsWith(prefix)).map(row => ({
-        id: row.key.slice(prefix.length), value: row.value,
+      catalog: permissionCatalog,
+      fieldCatalog,
+      roleProfiles: staffRoles.map(role => ({
+        id: role, value: { name: role[0] + role.slice(1).toLowerCase(), role,
+          permissions: normalizePermissions(values.get("setup.profile." + role)), fieldPermissions: grants("profile." + role) },
       })),
+      profiles: settings.filter(row => row.key.startsWith(prefix)).map(row => {
+        const id = row.key.slice(prefix.length);
+        const value = row.value as { name: string; role: string; permissions: string[]; fieldPermissions?: string[] };
+        return { id, value: { ...value, fieldPermissions: grants("custom." + id, value.fieldPermissions) } };
+      }),
       assignments: Object.fromEntries(settings.filter(row => row.key.startsWith(assignment))
         .map(row => [row.key.slice(assignment.length), row.value])),
     }, { headers: { "Cache-Control": "no-store" } });
@@ -34,12 +50,27 @@ export async function POST(request: NextRequest) {
   try {
     const input = await request.json();
     await prisma.$transaction(async tx => {
+      if (input.action === "role") {
+        const role = staffRoles.find(role => role === input.role);
+        if (!role) throw Error("Invalid profile");
+        const permissions = normalizePermissions(input.permissions);
+        if (!Array.isArray(input.permissions) || input.permissions.some((item: unknown) => typeof item !== "string" || !permissions.includes(item))) throw Error("Invalid permissions");
+        const fieldPermissions = validateSecurityFields(input.fieldPermissions, await securityFieldCatalog(tx));
+        for (const [key, value] of [
+          ["setup.profile." + role, permissions], ["setup.fieldSecurity.profile." + role, fieldPermissions],
+        ] as const) {
+          await tx.businessSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+        }
+        await tx.auditLog.create({ data: { action: "ROLE_PROFILE_SAVED", entity: "CRMSetup", entityId: role } });
+        return;
+      }
       if (input.action === "save") {
         const { id, name, role } = input;
         if (!validId(id) || typeof name !== "string" || !name.trim() || name.length > 100 ||
             !staffRoles.some(value => value === role)) throw Error("Invalid profile");
         const key = prefix + id;
         const existing = await tx.businessSetting.findUnique({ where: { key } });
+        if (input.create === true && existing) throw Error("Profile key already exists");
         const prior = existing?.value as { role?: string; fieldPermissions?: string[] } | undefined;
         if (prior && prior.role !== role) throw Error("A profile cannot change its base role");
         const source = "setup.profile." + role;
@@ -49,9 +80,15 @@ export async function POST(request: NextRequest) {
         const permissions = normalizePermissions(requested);
         if (!Array.isArray(requested) || requested.some(item => !permissions.includes(item))) throw Error("Invalid permissions");
         const grants = rows.find(row => row.key === security)?.value;
-        const fieldPermissions = prior?.fieldPermissions ?? (Array.isArray(grants) ? grants.filter(item => typeof item === "string") : []);
+        const fieldPermissions = input.fieldPermissions === undefined
+          ? prior?.fieldPermissions ?? (Array.isArray(grants) ? grants.filter(item => typeof item === "string") : [])
+          : validateSecurityFields(input.fieldPermissions, await securityFieldCatalog(tx));
         const value = { name: name.trim(), role, permissions, fieldPermissions };
         await tx.businessSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+        if (input.fieldPermissions !== undefined) {
+          const key = "setup.fieldSecurity.custom." + id;
+          await tx.businessSetting.upsert({ where: { key }, create: { key, value: fieldPermissions }, update: { value: fieldPermissions } });
+        }
         await tx.auditLog.create({ data: { action: "CUSTOM_PROFILE_SAVED", entity: "CRMSetup", entityId: id, after: value } });
         return;
       }
@@ -74,6 +111,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true });
   } catch (error) {
     const messages = ["Invalid profile", "Invalid permissions", "A profile cannot change its base role",
+      "Profile key already exists", "Invalid field permissions", "Field edit access requires read access",
       "Invalid assignment", "Active staff member required", "Profile must match the staff role"];
     return fail(error instanceof Error && messages.includes(error.message) ? error.message : "Unable to save profile configuration", 409);
   }
