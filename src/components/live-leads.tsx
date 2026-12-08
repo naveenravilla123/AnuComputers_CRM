@@ -1,5 +1,7 @@
 "use client";
 
+import { resolveTableColumns, tableColumnDefaults } from "@/lib/table-columns";
+import { useTableColumns } from "./use-table-columns";
 import RecordDialog from "./record-dialog";
 import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
@@ -13,7 +15,7 @@ import { hasStaffPermission } from "@/lib/staff-permission-check";
 
 const stages = ["NEW", "CONTACTED", "QUALIFIED", "NEGOTIATION", "WON", "LOST"];
 const sources = ["WALK_IN", "PHONE", "WHATSAPP", "WEBSITE", "INSTAGRAM", "FACEBOOK", "REFERRAL", "OTHER"];
-type Lead = { id: string; name: string; phone: string | null; interest: string | null; source: string; stage: string; customerId: string | null };
+type Lead = { id: string; createdAt?: string; name: string; phone: string | null; interest: string | null; source: string; stage: string; customerId: string | null };
 const blank = { id: "", name: "", phone: "", interest: "", source: "WALK_IN", stage: "NEW" };
 type Form = typeof blank;
 const standardFields: Field[] = [
@@ -142,10 +144,13 @@ export default function LiveLeads({ staffAccess }: { staffAccess?: StaffAccess }
   const searchKeys = (["name", "phone", "interest", "source"] as const).filter(canRead);
   const visible = rows.filter(row => (!canRead("stage") || !filter || row.stage === filter) &&
     searchKeys.map(key => String(row[key] ?? "")).join(" ").toLowerCase().includes(query.toLowerCase()));
-  const columns = ([
-    ["phone", "Phone"], ["interest", "Interest"], ["source", "Source"], ["stage", "Stage"],
-  ] as const).filter(([key]) => canRead(key));
-  const showActions = canEditLead || canConvert || canRead("customerId");
+  const table = useTableColumns("Lead")?.settings;
+  const listFields = [{ key:"name", label:"Enquiry" }, { key:"phone", label:"Phone" }, { key:"interest", label:"Interest" },
+    { key:"source", label:"Source" }, { key:"stage", label:"Stage" }, { key:"createdAt", label:"Created Date" }];
+  const columns = resolveTableColumns(listFields.filter(field => canRead(field.key)).map(field =>
+    table?.keys ? table.available.find(column => column.key === field.key) ?? field : field), tableColumnDefaults.Lead, table?.keys);
+  const showName = columns.some(column => column.key === "name");
+  const showActions = !showName || canEditLead || canConvert || canRead("customerId");
 
   function recordName(row: Lead) {
     return <button type="button" className="text-left font-semibold text-indigo-700 hover:underline"
@@ -209,13 +214,14 @@ export default function LiveLeads({ staffAccess }: { staffAccess?: StaffAccess }
           {recordName(row)}{canRead("interest") && row.interest && <p className="text-sm">{row.interest}</p>}{actions(row)}
         </article>)}
       </section>)}
-    </div> : <SalesTable headers={["Enquiry", ...columns.map(([, label]) => label), ...(showActions ? ["Actions"] : [])]}
+    </div> : <SalesTable headers={[...columns.map(column => column.label), ...(showActions ? ["Actions"] : [])]}
       empty={!visible.length} busy={busy} emptyMessage="No matching enquiries.">
       {visible.map(row => <tr key={row.id}>
-        <td>{recordName(row)}</td>
-        {columns.map(([key]) => <td key={key}>{key === "stage" && row.stage ? <SalesStatus value={row.stage}/>
-          : key === "source" && row.source ? statusLabel(row.source) : row[key] || "—"}</td>)}
-        {showActions && <td>{actions(row)}</td>}
+        {columns.map(({key}) => <td key={key}>{key === "name" ? recordName(row)
+          : key === "stage" && row.stage ? <SalesStatus value={row.stage}/>
+          : key === "source" && row.source ? statusLabel(row.source)
+          : key === "createdAt" && row.createdAt ? new Date(row.createdAt).toLocaleDateString() : row[key as keyof Lead] || "—"}</td>)}
+        {showActions && <td>{!showName && recordName(row)}{actions(row)}</td>}
       </tr>)}
     </SalesTable>}
     </section>

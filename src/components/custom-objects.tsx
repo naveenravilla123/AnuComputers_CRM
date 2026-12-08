@@ -7,6 +7,9 @@ import { objectManagerCatalog } from "@/lib/object-manager-catalog";
 import { fieldLabel } from "@/lib/setup-metadata";
 
 import { workspaceNavigationChanged } from "./use-workspace-navigation";
+import TableColumnsSetup from "./table-columns-setup";
+import { useTableColumns } from "./use-table-columns";
+import { resolveTableColumns } from "@/lib/table-columns";
 import StandardRecords, { RecordDetails } from "./standard-records";
 import MetadataFields from "./metadata-fields";
 import CustomLookup from "./custom-lookup";
@@ -67,7 +70,7 @@ const emptyField = { key: "", label: "", type: "TEXT", required: false, options:
 
 export default function CustomObjects({ settings, standardFields, editableObjects, fieldTypes, onFieldSave, busy: setupBusy }: Props) {
   const shortcut = useCrmUrl().get("customObject");
-  const [objectSection, setObjectSection] = useState<"fields"|"records">("fields");
+  const [objectSection, setObjectSection] = useState<"fields"|"records"|"columns">("fields");
   const [openRecord, setOpenRecord] = useState("");
   const [standard, setStandard] = useState("");
   const [query, setQuery] = useState("");
@@ -100,6 +103,7 @@ export default function CustomObjects({ settings, standardFields, editableObject
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const data = useRecords(object, revision);
+  const customColumns = useTableColumns(object ? "custom:" + object : "")?.settings;
   const current = data.objects.find(item => item.key === object);
   const selectedRecord = data.records.find(row => row.id === openRecord);
   const related = useRecords(current?.definition.lookup ?? "", revision);
@@ -199,12 +203,15 @@ export default function CustomObjects({ settings, standardFields, editableObject
         <button className={button} disabled={busy}>Save Object</button>
         <button type="button" className="ml-3" onClick={()=>setRenameLabel(null)}>Cancel</button>
       </form>}
-      <nav className="flex gap-2 border-b pb-2" aria-label="Object sections">
+      <nav className="flex flex-wrap gap-2 border-b pb-2" aria-label="Object sections">
         <button type="button" className={objectSection === "fields" ? button : "rounded border px-3 py-2"}
           aria-pressed={objectSection === "fields"} onClick={()=>setObjectSection("fields")}>Fields &amp; Relationships</button>
         <button type="button" className={objectSection === "records" ? button : "rounded border px-3 py-2"}
           aria-pressed={objectSection === "records"} onClick={()=>setObjectSection("records")}>Records</button>
+        <button type="button" className={objectSection === "columns" ? button : "rounded border px-3 py-2"}
+          aria-pressed={objectSection === "columns"} onClick={()=>setObjectSection("columns")}>Table Columns</button>
       </nav>
+      {objectSection === "columns" && <TableColumnsSetup entity={standard || "custom:" + object}/>}
       {objectSection === "fields" && <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h4 className="font-semibold">Fields &amp; Relationships</h4>
@@ -338,21 +345,30 @@ export default function CustomObjects({ settings, standardFields, editableObject
         <button className={button} disabled={busy}>{draft.id ? "Save record" : "Create record"}</button>
         {draft.id && <button type="button" className="ml-2" onClick={resetRecord}>Cancel edit</button>}
       </form>
-      <div className="divide-y">{data.records.map(({ id, record }) => <article className="py-2" key={id}>
-        <button type="button" className="font-medium text-indigo-700" onClick={() => setOpenRecord(id)}>{record.name}</button>
-        <button type="button" className="ml-3 text-sm text-indigo-700" onClick={() => setDraft({
+      <CustomRecordTable rows={data.records} columns={resolveTableColumns(customColumns?.available ??
+        [{key:"name",label:"Name"},{key:"owner",label:"Owner"},{key:"createdBy",label:"Created By"},{key:"lastModifiedBy",label:"Last Modified By"}],
+        ["name","owner","createdBy","lastModifiedBy"], customColumns?.keys)}
+        onOpen={setOpenRecord} onEdit={({ id, record })=>setDraft({
           id, name: record.name, lookupId: record.lookupId ?? "", values: record.values ?? {},
-        })}>Edit Record</button>
-        <dl className="grid gap-1 text-sm sm:grid-cols-3">
-          <div><dt>Owner</dt><dd>{record.owner ?? "—"}</dd></div>
-          <div><dt>Created By</dt><dd>{record.createdBy ?? "—"}</dd></div>
-          <div><dt>Last Modified By</dt><dd>{record.lastModifiedBy ?? "—"}</dd></div>
-          <div><dt>Created Date</dt><dd>{record.createdAt ? new Date(record.createdAt).toLocaleString() : "—"}</dd></div>
-          <div><dt>Last Modified Date</dt><dd>{record.updatedAt ? new Date(record.updatedAt).toLocaleString() : "—"}</dd></div>
-        </dl>
-      </article>)}</div>
+        })}/>
     </>}
   </section>;
+}
+
+function CustomRecordTable({ rows, columns, onOpen, onEdit }: {
+  rows: RecordRow[]; columns: {key:string;label:string}[]; onOpen: (id:string)=>void; onEdit: (row:RecordRow)=>void;
+}) {
+  return <div className="overflow-x-auto rounded border"><table className="w-full text-left text-sm">
+    <thead className="bg-slate-50"><tr>{columns.map(column=><th key={column.key} scope="col" className="p-2">{column.label}</th>)}
+      <th scope="col" className="p-2">Actions</th></tr></thead>
+    <tbody>{rows.map(row=><tr key={row.id} className="border-t">
+      {columns.map(({key})=><td key={key} className="p-2">{key==="name"
+        ? <button type="button" className="font-medium text-indigo-700" onClick={()=>onOpen(row.id)}>{row.record.name}</button>
+        : String((key.startsWith("field:") ? row.record.values?.[key.slice(6)] : row.record[key as keyof RecordRow["record"]]) ?? "—")}</td>)}
+      <td className="space-x-3 p-2">{!columns.some(column=>column.key==="name")&&<button type="button" className="text-indigo-700" onClick={()=>onOpen(row.id)}>Open</button>}
+        <button type="button" className="text-indigo-700" onClick={()=>onEdit(row)}>Edit record</button></td>
+    </tr>)}</tbody>
+  </table>{!rows.length&&<p className="p-3 text-slate-500">No records found.</p>}</div>;
 }
 
 function LookupInput({field,value,onChange}:{field:Field;value:string;onChange:(value:string)=>void}) {

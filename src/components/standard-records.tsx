@@ -1,5 +1,8 @@
 "use client";
 
+import { resolveTableColumns, tableColumnDefaults } from "@/lib/table-columns";
+import { useTableColumns } from "./use-table-columns";
+import { objectManagerCatalog } from "@/lib/object-manager-catalog";
 import { openCrmRecord } from "@/lib/crm-navigation";
 import { recordPageObjects } from "@/lib/record-pages";
 import { useEffect, useState } from "react";
@@ -73,6 +76,10 @@ export default function StandardRecords({ entity, customFields }: {
     }
   }
 
+  const table = useTableColumns(entity)?.settings;
+  const available = table?.available ?? (objectManagerCatalog[entity] ?? []).filter(field =>
+    field.key !== "id" && !field.key.endsWith("Id") && !field.type.includes("→") && !["Json","Bytes"].includes(field.type)).map(field=>({key:field.key,label:fieldLabel(field.key)}));
+  const columns = resolveTableColumns(available, tableColumnDefaults[entity] ?? available.slice(0,4).map(field=>field.key), table?.keys);
   const record = selected ? data?.rows[0] : undefined;
   const recordLabel = (row: RecordData) => String(row.name ?? row.number ?? row.sku ?? row.issue ?? row.id);
 
@@ -105,12 +112,16 @@ export default function StandardRecords({ entity, customFields }: {
       <label className="block text-sm">Find records <input className="ml-2 rounded border p-2" value={query}
         onChange={event => { setOffset(0); setQuery(event.target.value); }} /></label>
       {data && !data.rows.length && <p>No records found.</p>}
-      {data && !!data.rows.length && <ul className="divide-y rounded border">
-        {data.rows.map(row => <li key={String(row.id)}>
-          <button type="button" className="w-full break-words p-3 text-left text-indigo-700 hover:bg-slate-50"
-            onClick={() => recordPageObjects.includes(entity) ? openCrmRecord({ entity, id: String(row.id) }) : setSelected(String(row.id))}>{recordLabel(row)}</button>
-        </li>)}
-      </ul>}
+      {data && !!data.rows.length && <div className="overflow-x-auto rounded border"><table className="w-full text-left text-sm">
+        <thead className="bg-slate-50"><tr>{columns.map(column=><th key={column.key} scope="col" className="p-2">{column.label}</th>)}
+          <th scope="col" className="p-2">Actions</th></tr></thead>
+        <tbody>{data.rows.map(row => <tr key={String(row.id)} className="border-t">
+          {columns.map(({key})=><td key={key} className="p-2">{String(row[key] ?? "—")}</td>)}
+          <td className="p-2"><button type="button" className="text-indigo-700 hover:underline"
+            aria-label={"Open "+recordLabel(row)}
+            onClick={() => recordPageObjects.includes(entity) ? openCrmRecord({ entity, id: String(row.id) }) : setSelected(String(row.id))}>Open record</button></td>
+        </tr>)}</tbody>
+      </table></div>}
       {(offset > 0 || data?.hasMore) && <div className="flex gap-3">
         <button type="button" disabled={offset === 0} onClick={() => setOffset(value => value - 50)}>Previous</button>
         <button type="button" disabled={!data?.hasMore} onClick={() => setOffset(value => value + 50)}>Next</button>
