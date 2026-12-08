@@ -1,3 +1,4 @@
+import { addTableColumnValues } from "@/lib/table-column-values";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validSession } from "@/lib/session";
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
       where: { key: "custom.values." + entity + "." + id },
     }) : null;
     const details = await resolveRecordAudit(prisma, audit?.value);
-    return NextResponse.json({ rows, hasMore, tracking: !!tracking, audit: details,
+    return NextResponse.json({ rows: id ? rows : await addTableColumnValues(prisma, entity, rows), hasMore, tracking: !!tracking, audit: details,
       customValues: customValues?.value ?? {} }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return fail("Unable to load records", 503);

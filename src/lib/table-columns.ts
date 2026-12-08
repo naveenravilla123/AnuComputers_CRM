@@ -23,3 +23,14 @@ export const tableColumnDefaults: Record<string, string[]> = {
   Customer: ["name", "phone", "email", "source"],
   Lead: ["name", "phone", "interest", "source", "stage"],
 };
+
+
+export function formatTableCell(value: unknown) {
+  if (value == null || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+    const date = new Date(value);
+    if (Number.isFinite(date.getTime())) return date.toLocaleString();
+  }
+  return String(value);
+}

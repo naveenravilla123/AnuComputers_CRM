@@ -1,6 +1,6 @@
 "use client";
 
-import { resolveTableColumns, tableColumnDefaults } from "@/lib/table-columns";
+import { formatTableCell, resolveTableColumns, tableColumnDefaults } from "@/lib/table-columns";
 import { useTableColumns } from "./use-table-columns";
 import RecordDialog from "./record-dialog";
 import { useEffect, useState } from "react";
@@ -147,8 +147,7 @@ export default function LiveLeads({ staffAccess }: { staffAccess?: StaffAccess }
   const table = useTableColumns("Lead")?.settings;
   const listFields = [{ key:"name", label:"Enquiry" }, { key:"phone", label:"Phone" }, { key:"interest", label:"Interest" },
     { key:"source", label:"Source" }, { key:"stage", label:"Stage" }, { key:"createdAt", label:"Created Date" }];
-  const columns = resolveTableColumns(listFields.filter(field => canRead(field.key)).map(field =>
-    table?.keys ? table.available.find(column => column.key === field.key) ?? field : field), tableColumnDefaults.Lead, table?.keys);
+  const columns = resolveTableColumns((table?.available ?? listFields).filter(field=>canRead(field.key)), tableColumnDefaults.Lead, table?.keys);
   const showName = columns.some(column => column.key === "name");
   const showActions = !showName || canEditLead || canConvert || canRead("customerId");
 
@@ -220,7 +219,7 @@ export default function LiveLeads({ staffAccess }: { staffAccess?: StaffAccess }
         {columns.map(({key}) => <td key={key}>{key === "name" ? recordName(row)
           : key === "stage" && row.stage ? <SalesStatus value={row.stage}/>
           : key === "source" && row.source ? statusLabel(row.source)
-          : key === "createdAt" && row.createdAt ? new Date(row.createdAt).toLocaleDateString() : row[key as keyof Lead] || "—"}</td>)}
+          : formatTableCell(row[key as keyof Lead])}</td>)}
         {showActions && <td>{!showName && recordName(row)}{actions(row)}</td>}
       </tr>)}
     </SalesTable>}

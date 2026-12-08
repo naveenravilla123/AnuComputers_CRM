@@ -1,6 +1,7 @@
 import {lookupTargetExists, lookupRecordExists} from "@/lib/lookup-targets";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { resolveRecordAudits } from "@/lib/record-audit-details";
 import { validSession } from "@/lib/session";
 
 import { customObjectStandardFields, customRecordAudit, parseObjectFields, validateObjectValues,
@@ -43,10 +44,11 @@ export async function GET(request: NextRequest) {
         }
       }
     }
+    const displayRecords = await resolveRecordAudits(prisma, records.map(row => row.value));
     return NextResponse.json({
       relatedLists,
       objects: definitions.map(row => ({ key: row.key.slice(definitionPrefix.length), definition: { ...(row.value as object), standardFields: customObjectStandardFields } })),
-      records: records.map(row => ({ id: row.key.slice(recordPrefix.length + (object?.length ?? 0) + 1), record: row.value })),
+      records: records.map((row, index) => ({ id: row.key.slice(recordPrefix.length + (object?.length ?? 0) + 1), record: displayRecords[index] })),
     }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return fail("Unable to load custom objects", 503);

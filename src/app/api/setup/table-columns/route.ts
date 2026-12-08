@@ -5,7 +5,7 @@ import { isStaffWorkspaceRequest } from "@/lib/staff-request-context";
 import { validSession } from "@/lib/session";
 import { canReadStaffField } from "@/lib/staff-field-access";
 import { objectManagerCatalog } from "@/lib/object-manager-catalog";
-import { fieldLabel } from "@/lib/setup-metadata";
+import { fieldLabel, recordSystemFields } from "@/lib/setup-metadata";
 import { getStandardOverrides } from "@/lib/standard-field-overrides";
 import { parseTableColumns, type TableColumn } from "@/lib/table-columns";
 
@@ -15,11 +15,18 @@ const noStore = { "Cache-Control": "private, no-store" };
 
 async function catalog(entity: string): Promise<TableColumn[] | null> {
   if (Object.hasOwn(objectManagerCatalog, entity)) {
-    const overrides = await getStandardOverrides(prisma, entity);
-    return objectManagerCatalog[entity]
+    const [overrides, fields] = await Promise.all([
+      getStandardOverrides(prisma, entity),
+      prisma.customField.findMany({ where: { entity, type: { not: "LOOKUP" } }, select: { key: true, label: true } }),
+    ]);
+    const systemLabels = new Map(recordSystemFields.map(field => [field.key, field.label]));
+    const columns = objectManagerCatalog[entity]
       .filter(field => !field.key.endsWith("Id") && field.key !== "id" &&
         !field.type.includes("→") && !["Json","Bytes"].includes(field.type))
-      .map(({ key }) => ({ key, label: overrides[key]?.label || fieldLabel(key) }));
+      .map(({ key }) => ({ key, label: overrides[key]?.label || systemLabels.get(key) || fieldLabel(key) }));
+    const keys = new Set(columns.map(column => column.key));
+    return [...columns, ...recordSystemFields.filter(field => field.key !== "id" && !keys.has(field.key))
+      .map(({ key, label }) => ({ key, label })), ...fields];
   }
   if (!/^custom:[a-z][a-z0-9_]{0,39}$/.test(entity)) return null;
   const record = await prisma.businessSetting.findUnique({

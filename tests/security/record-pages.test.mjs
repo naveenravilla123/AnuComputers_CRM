@@ -26,8 +26,8 @@ test("Customer 360 uses assigned sections and returns only authorized related fi
   const fieldPermissions = ["Customer:name:READ", "Customer:id:READ", "Customer:createdAt:READ", "Customer:lastModifiedBy:READ", "SalesOrder:number:READ", "Quote:number:READ"];
   const prisma = {
     staff: { findMany: async ({ where }) => {
-      assert.deepEqual(where.id.in, ["sales-user"]);
-      return [{ id: "sales-user", name: "Sales User" }];
+      assert.deepEqual(where.OR, [{ id: { in: ["sales-user"] } }]);
+      return [{ id: "sales-user", email: "sales@example.invalid", name: "Sales User" }];
     } },
     customField: { findMany: async () => [{ key: "private_notes", label: "Private notes" }] },
     businessSetting: {
@@ -196,4 +196,22 @@ test("consolidated navigation preserves payment records and the enquiry sales re
   const enquiry = catalog.recordRelationships("Lead");
   assert.equal(enquiry.find(item => item.key === "quotes")?.target, "Quote");
   assert.equal(enquiry.find(item => item.key === "orders")?.convertedQuoteOrders, true);
+});
+
+test("audit display resolves historical email and staff identifiers without displaying either", async () => {
+  const lookups = [];
+  const db = { staff: { findMany: async ({ where }) => {
+    lookups.push(where);
+    return [{ id: "member", email: "member@example.invalid", name: "Team Member" }];
+  } } };
+  const result = await auditDetails.resolveRecordAudits(db, [
+    { owner: "MEMBER@example.invalid", createdBy: "staff:member", lastModifiedBy: "former@example.invalid" },
+    { owner: "staff:private", createdBy: "Administrator" },
+  ], key => key !== "lastModifiedBy");
+  assert.deepEqual(result[0], { owner: "Team Member", createdBy: "Team Member" });
+  assert.equal(lookups.length, 1);
+  assert.deepEqual(lookups[0].OR[1], { email: { in: ["MEMBER@example.invalid"], mode: "insensitive" } });
+  const unknown = await auditDetails.resolveRecordAudit({ staff: { findMany: async () => [] } },
+    { owner: "staff:departed" });
+  assert.equal(unknown.owner, "Unknown user");
 });

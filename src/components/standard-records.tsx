@@ -1,6 +1,6 @@
 "use client";
 
-import { resolveTableColumns, tableColumnDefaults } from "@/lib/table-columns";
+import { formatTableCell, resolveTableColumns, tableColumnDefaults } from "@/lib/table-columns";
 import { useTableColumns } from "./use-table-columns";
 import { objectManagerCatalog } from "@/lib/object-manager-catalog";
 import { openCrmRecord } from "@/lib/crm-navigation";
@@ -116,7 +116,7 @@ export default function StandardRecords({ entity, customFields }: {
         <thead className="bg-slate-50"><tr>{columns.map(column=><th key={column.key} scope="col" className="p-2">{column.label}</th>)}
           <th scope="col" className="p-2">Actions</th></tr></thead>
         <tbody>{data.rows.map(row => <tr key={String(row.id)} className="border-t">
-          {columns.map(({key})=><td key={key} className="p-2">{String(row[key] ?? "—")}</td>)}
+          {columns.map(({key})=><td key={key} className="p-2">{formatTableCell(row[key])}</td>)}
           <td className="p-2"><button type="button" className="text-indigo-700 hover:underline"
             aria-label={"Open "+recordLabel(row)}
             onClick={() => recordPageObjects.includes(entity) ? openCrmRecord({ entity, id: String(row.id) }) : setSelected(String(row.id))}>Open record</button></td>

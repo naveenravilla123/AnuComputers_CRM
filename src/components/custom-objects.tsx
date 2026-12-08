@@ -9,7 +9,7 @@ import { fieldLabel } from "@/lib/setup-metadata";
 import { workspaceNavigationChanged } from "./use-workspace-navigation";
 import TableColumnsSetup from "./table-columns-setup";
 import { useTableColumns } from "./use-table-columns";
-import { resolveTableColumns } from "@/lib/table-columns";
+import { formatTableCell, resolveTableColumns } from "@/lib/table-columns";
 import StandardRecords, { RecordDetails } from "./standard-records";
 import MetadataFields from "./metadata-fields";
 import CustomLookup from "./custom-lookup";
@@ -167,7 +167,7 @@ export default function CustomObjects({ settings, standardFields, editableObject
         <label>Find an object <input className={input} value={query} onChange={event => setQuery(event.target.value)} /></label>
         <button className={button} type="button" onClick={() => setNewObject(true)}>New Object</button>
       </div>
-      <table className="w-full text-left text-sm">
+      <table className="w-full min-w-[640px] text-left text-sm">
         <thead><tr><th className="p-2">Label</th><th>API Name</th><th>Type</th></tr></thead>
         <tbody>{directory.filter(item => (item.key + " " + item.label).toLowerCase().includes(query.trim().toLowerCase())).map(item =>
           <tr className="border-t" key={String(item.custom) + item.key}>
@@ -240,7 +240,7 @@ export default function CustomObjects({ settings, standardFields, editableObject
         <button type="button" className="ml-3" onClick={() => setFieldDraft(null)}>Cancel</button>
       </form>}
       <label>Find a field <input className={input} value={fieldQuery} onChange={event => setFieldQuery(event.target.value)} /></label>
-      <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+      <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm">
         <thead><tr>{["Field Label","API Name","Data Type","Origin","Required",...((current || editableObjects.includes(standard))?["Actions"]:[])].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
         <tbody>{objectFields.filter(item => [item.label,item.key,item.type].join(" ").toLowerCase().includes(fieldQuery.trim().toLowerCase())).map(item =>
           <tr key={item.key} className="border-t">
@@ -358,13 +358,13 @@ export default function CustomObjects({ settings, standardFields, editableObject
 function CustomRecordTable({ rows, columns, onOpen, onEdit }: {
   rows: RecordRow[]; columns: {key:string;label:string}[]; onOpen: (id:string)=>void; onEdit: (row:RecordRow)=>void;
 }) {
-  return <div className="overflow-x-auto rounded border"><table className="w-full text-left text-sm">
+  return <div className="overflow-x-auto rounded border"><table className="w-full min-w-[640px] text-left text-sm">
     <thead className="bg-slate-50"><tr>{columns.map(column=><th key={column.key} scope="col" className="p-2">{column.label}</th>)}
       <th scope="col" className="p-2">Actions</th></tr></thead>
     <tbody>{rows.map(row=><tr key={row.id} className="border-t">
       {columns.map(({key})=><td key={key} className="p-2">{key==="name"
         ? <button type="button" className="font-medium text-indigo-700" onClick={()=>onOpen(row.id)}>{row.record.name}</button>
-        : String((key.startsWith("field:") ? row.record.values?.[key.slice(6)] : row.record[key as keyof RecordRow["record"]]) ?? "—")}</td>)}
+        : formatTableCell(key.startsWith("field:") ? row.record.values?.[key.slice(6)] : row.record[key as keyof RecordRow["record"]])}</td>)}
       <td className="space-x-3 p-2">{!columns.some(column=>column.key==="name")&&<button type="button" className="text-indigo-700" onClick={()=>onOpen(row.id)}>Open</button>}
         <button type="button" className="text-indigo-700" onClick={()=>onEdit(row)}>Edit record</button></td>
     </tr>)}</tbody>
