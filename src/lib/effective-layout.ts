@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { defaultLayout } from "./setup-metadata";
+import { defaultLayout, type Layout } from "./setup-metadata";
 
 export async function effectiveLayout(
   db: Prisma.TransactionClient,
@@ -7,6 +7,7 @@ export async function effectiveLayout(
   customKeys: string[],
   role?: string,
   profileId?: string,
+  fallback?: Layout,
 ) {
   const profileAssignment = profileId && await db.businessSetting.findUnique({
     where: { key: "setup.layoutAssignment." + profileId + "." + entity },
@@ -28,7 +29,7 @@ export async function effectiveLayout(
     }
   }
 
-  const base = defaultLayout(entity, customKeys).sections;
+  const base = (fallback ?? defaultLayout(entity, customKeys)).sections;
   const legacy = settings.find(row => row.key === legacyKey)?.value;
   return Array.isArray(legacy) ? [base[0], ...legacy] : base;
 }

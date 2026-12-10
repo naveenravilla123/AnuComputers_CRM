@@ -2,6 +2,8 @@ import {lookupTargetExists, lookupRecordExists} from "@/lib/lookup-targets";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveRecordAudits } from "@/lib/record-audit-details";
+import { effectiveLayout } from "@/lib/effective-layout";
+import { defaultCustomLayout, type CustomLayoutDefinition } from "@/lib/custom-object-layout";
 import { validSession } from "@/lib/session";
 
 import { customObjectStandardFields, customRecordAudit, parseObjectFields, validateObjectValues,
@@ -44,9 +46,12 @@ export async function GET(request: NextRequest) {
         }
       }
     }
+    const definition = object && definitions.find(row => row.key === definitionPrefix + object);
+    const layout = definition ? await effectiveLayout(prisma, "custom:" + object, [], "ADMIN", undefined,
+      defaultCustomLayout(definition.value as CustomLayoutDefinition)) : null;
     const displayRecords = await resolveRecordAudits(prisma, records.map(row => row.value));
     return NextResponse.json({
-      relatedLists,
+      relatedLists, layout,
       objects: definitions.map(row => ({ key: row.key.slice(definitionPrefix.length), definition: { ...(row.value as object), standardFields: customObjectStandardFields } })),
       records: records.map((row, index) => ({ id: row.key.slice(recordPrefix.length + (object?.length ?? 0) + 1), record: displayRecords[index] })),
     }, { headers: { "Cache-Control": "no-store" } });
@@ -79,6 +84,11 @@ export async function POST(request: NextRequest) {
         }))) throw Error("Unknown lookup object");
         const fields = parseObjectFields(input.fields ?? []);
         await tx.businessSetting.create({ data: { key: definitionKey, value: { name, lookup, fields, standardFields: [...customObjectStandardFields] } } });
+        const layoutKey = "setup.namedLayout.custom:" + object + ".default";
+        const layout = defaultCustomLayout({ name, lookup, fields });
+        await tx.businessSetting.upsert({
+          where: { key: layoutKey }, create: { key: layoutKey, value: layout }, update: {},
+        });
         await tx.auditLog.create({ data: { action: "CUSTOM_OBJECT_CREATED", entity: object, entityId: object, actorId } });
         return { object };
       }
@@ -101,6 +111,11 @@ export async function POST(request: NextRequest) {
           const count = await tx.businessSetting.count({ where: recordWhere });
           if (count && input.confirmKey !== object) throw Error("Confirm the object API name to delete its records");
           await tx.businessSetting.deleteMany({ where: recordWhere });
+          await tx.businessSetting.deleteMany({ where: { OR: [
+            { key: { startsWith: "setup.namedLayout.custom:" + object + "." } },
+            { key: "setup.layout.custom:" + object },
+            { key: "setup.layoutAssignment.ADMIN.custom:" + object },
+          ] } });
           await tx.businessSetting.delete({ where: { key: definitionKey } });
           await audit("CUSTOM_OBJECT_DELETED");
           return { deleted: true };

@@ -7,12 +7,13 @@ import { objectManagerCatalog } from "@/lib/object-manager-catalog";
 import { fieldLabel } from "@/lib/setup-metadata";
 
 import { workspaceNavigationChanged } from "./use-workspace-navigation";
+import { customLayoutFields, defaultCustomLayout } from "@/lib/custom-object-layout";
+import { resolveLayout } from "@/lib/record-layout";
 import TableColumnsSetup from "./table-columns-setup";
 import { useTableColumns } from "./use-table-columns";
 import { formatTableCell, resolveTableColumns } from "@/lib/table-columns";
 import StandardRecords, { RecordDetails } from "./standard-records";
 import MetadataFields from "./metadata-fields";
-import CustomLookup from "./custom-lookup";
 import {editableStandardFields} from "@/lib/standard-field-overrides";
 import { customFieldTypes, customObjectStandardFields, normalizeFieldType, type ObjectField as Field } from "@/lib/custom-object-fields";
 type Values = Record<string, string | number | boolean>;
@@ -29,11 +30,11 @@ type RecordRow = { id: string; record: {
 } };
 
 function useRecords(object: string, revision: number) {
-  const [data, setData] = useState<{ objects: CustomObject[]; records: RecordRow[] }>({ objects: [], records: [] });
+  const [data, setData] = useState<{ objects: CustomObject[]; records: RecordRow[]; layout?: unknown }>({ objects: [], records: [] });
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    setData(previous => ({ ...previous, records: [] }));
+    setData(previous => ({ ...previous, records: [], layout: undefined }));
     setError("");
     fetch("/api/setup/custom-objects" + (object ? "?object=" + encodeURIComponent(object) : ""), {
       signal: controller.signal,
@@ -106,6 +107,9 @@ export default function CustomObjects({ settings, standardFields, editableObject
   const customColumns = useTableColumns(object ? "custom:" + object : "")?.settings;
   const current = data.objects.find(item => item.key === object);
   const selectedRecord = data.records.find(row => row.id === openRecord);
+  const layoutFields = current ? customLayoutFields(current.definition) : [];
+  const layoutSections = current ? data.layout ?? defaultCustomLayout(current.definition).sections : undefined;
+
   const related = useRecords(current?.definition.lookup ?? "", revision);
   const resetRecord = () => setDraft({ name: "", lookupId: "", values: {} });
 
@@ -318,30 +322,42 @@ export default function CustomObjects({ settings, standardFields, editableObject
           <h5 className="font-semibold">{selectedRecord.record.name}</h5>
           <button type="button" onClick={() => setOpenRecord("")}>Close Details</button>
         </div>
-        <RecordDetails fields={[
-          ...customObjectStandardFields.filter(field => field.key !== "Id").map(field => ({label:field.label, value:selectedRecord.record[field.storage]})),
-          ...(current.definition.lookup ? [{label:"Related record",value:related.records.find(row=>row.id===selectedRecord.record.lookupId)?.record.name ?? (selectedRecord.record.lookupId ? "Related record unavailable" : null)}] : []),
-          ...(current.definition.fields ?? []).map(field => ({label:field.label,value:selectedRecord.record.values?.[field.key]})),
-        ]}/>
+        {resolveLayout(layoutSections, layoutFields.map(field=>field.key), "Record information",
+          { hideUnplaced:true, required:["name"] }).map((section,index)=><fieldset className="rounded border p-3" key={index}>
+          <legend className="px-2 font-semibold">{section.name}</legend>
+          <RecordDetails columns={section.columns} fields={section.fields.map(key=>{
+            const record = selectedRecord.record;
+            const value = key==="lookupId"
+              ? related.records.find(row=>row.id===record.lookupId)?.record.name ?? (record.lookupId ? "Related record unavailable" : null)
+              : record.values?.[key] ?? record[key as keyof RecordRow["record"]];
+            return {label:layoutFields.find(field=>field.key===key)?.label ?? key,value};
+          })}/>
+        </fieldset>)}
         <RelatedLists object={object} id={selectedRecord.id} revision={revision}/>
       </section>}
       <form className="space-y-2" onSubmit={event => {
         event.preventDefault();
         void save({ action: "save", object, ...draft });
       }}>
-        <label>Name <input className={input} required maxLength={100} value={draft.name}
-          onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
-        {current.definition.lookup && <label>Related record <select className={input} value={draft.lookupId}
-          onChange={event => setDraft({ ...draft, lookupId: event.target.value })}>
-          <option value="">None</option>
-          {related.records.map(row => <option key={row.id} value={row.id}>{row.record.name}</option>)}
-        </select></label>}
-        {current.definition.fields?.filter(field => field.type === "LOOKUP").map(field => <LookupInput key={field.key} field={field} value={String(draft.values[field.key] ?? "")} onChange={value => setDraft(previous => ({ ...previous, values: { ...previous.values, [field.key]: value } }))}/>)}
-        {!!current.definition.fields?.some(field => field.type !== "LOOKUP") && <MetadataFields
-          sections={null} fields={current.definition.fields.filter(field => field.type !== "LOOKUP").map(field => ({
-            ...field, type: normalizeFieldType(field.type), required: field.required ?? false,
-          }))} values={draft.values}
-          onChange={(key,value) => setDraft(previous => ({ ...previous, values: { ...previous.values, [key]: value } }))}/>}
+        <MetadataFields sections={layoutSections} fields={[
+          {key:"name",label:"Record Name",type:"TEXT",required:true},
+          ...(current.definition.lookup ? [{key:"lookupId",label:"Related record",type:"TEXT",required:false}] : []),
+          ...(current.definition.fields ?? []).map(field=>({
+            ...field, type:normalizeFieldType(field.type), required:!!field.required,
+            options:field.type==="LOOKUP" ? [field.target] : field.options,
+          })),
+        ]} values={{ ...draft.values, name:draft.name, lookupId:draft.lookupId }}
+          onChange={(key,value)=>setDraft(previous=>key==="name"||key==="lookupId"
+            ? { ...previous, [key]:String(value) }
+            : { ...previous, values:{...previous.values,[key]:value} })}
+          renderCustomField={field=>field.key==="name"
+            ? <label>Record Name *<input className={input} required maxLength={100} value={draft.name}
+              onChange={event=>setDraft(previous=>({...previous,name:event.target.value}))}/></label>
+            : field.key==="lookupId" ? <label>Related record<select className={input} value={draft.lookupId}
+              onChange={event=>setDraft(previous=>({...previous,lookupId:event.target.value}))}>
+              <option value="">None</option>
+              {related.records.map(row=><option key={row.id} value={row.id}>{row.record.name}</option>)}
+            </select></label> : null}/>
         <button className={button} disabled={busy}>{draft.id ? "Save record" : "Create record"}</button>
         {draft.id && <button type="button" className="ml-2" onClick={resetRecord}>Cancel edit</button>}
       </form>
@@ -369,10 +385,6 @@ function CustomRecordTable({ rows, columns, onOpen, onEdit }: {
         <button type="button" className="text-indigo-700" onClick={()=>onEdit(row)}>Edit record</button></td>
     </tr>)}</tbody>
   </table>{!rows.length&&<p className="p-3 text-slate-500">No records found.</p>}</div>;
-}
-
-function LookupInput({field,value,onChange}:{field:Field;value:string;onChange:(value:string)=>void}) {
-  return <label>{field.label}<CustomLookup target={field.target} value={value} required={!!field.required} onChange={onChange}/></label>;
 }
 
 function RelatedLists({object,id,revision}:{object:string;id:string;revision:number}) {

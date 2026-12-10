@@ -7,6 +7,7 @@ import { openCrmRecord } from "@/lib/crm-navigation";
 import { recordPageObjects } from "@/lib/record-pages";
 import { useEffect, useState } from "react";
 import { customObjectStandardFields } from "@/lib/custom-object-fields";
+import { layoutColumns } from "@/lib/record-layout";
 import { fieldLabel } from "@/lib/setup-metadata";
 
 type RecordData = Record<string, unknown>;
@@ -18,8 +19,8 @@ type ResponseData = {
   customValues: RecordData;
 };
 
-export function RecordDetails({ fields }: { fields: { label: string; value: unknown }[] }) {
-  return <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+export function RecordDetails({ fields, columns }: { fields: { label: string; value: unknown }[]; columns?: number }) {
+  return <dl className={columns ? layoutColumns(columns) : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
     {fields.map(({ label, value }, index) => <div key={index} className="min-w-0 rounded border p-3">
       <dt className="text-sm font-medium text-slate-600">{label}</dt>
       <dd className="mt-1 break-words whitespace-pre-wrap">{value === null || value === undefined || value === ""
