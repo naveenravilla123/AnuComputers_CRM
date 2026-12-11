@@ -1,5 +1,6 @@
 "use client";
 
+import { Pencil } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { layoutColumns } from "@/lib/record-layout";
 import { fieldLabel } from "@/lib/setup-metadata";
@@ -12,16 +13,17 @@ const display = (value: unknown) => value == null || value === "" ? "—"
   : typeof value === "boolean" ? value ? "Yes" : "No"
   : typeof value === "object" ? JSON.stringify(value) : String(value);
 
-export default function RecordPage({ record, onClose, onEdit, actions, revision: externalRevision = 0, customEdit = true }: {
+export default function RecordPage({ record, onClose, onEdit, actions, revision: externalRevision = 0, customEdit = true, startEditing = false }: {
   record: RecordRef;
   onClose: () => void;
   onEdit?: () => void;
   actions?: ReactNode;
   revision?: number;
   customEdit?: boolean;
+  startEditing?: boolean;
 }) {
   const access = useStaffAccess();
-  const [editingFields, setEditingFields] = useState(false);
+  const [editingFields, setEditingFields] = useState(startEditing);
   const [revision, setRevision] = useState(0);
   const requestedTab = useCrmUrl().get("tab") ?? "Details";
   const [paging, setPaging] = useState({ list: "", offset: 0 });
@@ -94,7 +96,7 @@ export default function RecordPage({ record, onClose, onEdit, actions, revision:
         <button type="button" disabled={savingQuote} onClick={() => setQuoteExpiry(null)}>Cancel</button>
         {quoteError && <p role="alert">{quoteError}</p>}
       </form>}
-      {editingFields && <CustomValues entity={current.entity} id={current.id}
+      {editingFields && editRecord && <CustomValues entity={current.entity} id={current.id}
         onClose={() => setEditingFields(false)} onSaved={() => setRevision(value => value + 1)}/>}
       <nav aria-label="Record sections" className="flex flex-wrap gap-2 border-b">
         {["Details", ...data.tabs.map(item => item.label)].map(label => <button type="button" key={label}
@@ -147,5 +149,13 @@ export function useRoutedRecord(inlineEntity?: string) {
 }
 
 export function RoutedRecordPage({ record }: { record: RecordRef }) {
-  return <RecordPage key={record.entity + ":" + record.id} record={record} onClose={closeCrmRecord}/>;
+  const startEditing = useCrmUrl().get("tab") === "edit-fields";
+  return <RecordPage key={record.entity + ":" + record.id} record={record} onClose={closeCrmRecord} startEditing={startEditing}/>;
+}
+
+export function EditRecordFieldsButton({ entity, id, label }: RecordRef & { label: string }) {
+  const access = useStaffAccess();
+  if (!recordFieldsObjects.includes(entity) || !access.can(entity, "EDIT")) return null;
+  return <button type="button" className="inline-flex p-1 text-indigo-700" aria-label={`Edit fields for ${label}`} title="Edit record fields"
+    onClick={() => openCrmRecord({ entity, id }, "edit-fields")}><Pencil size={16} aria-hidden="true"/></button>;
 }

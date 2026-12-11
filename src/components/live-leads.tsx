@@ -1,5 +1,6 @@
 "use client";
 
+import { Pencil } from "lucide-react";
 import { formatTableCell, resolveTableColumns, tableColumnDefaults } from "@/lib/table-columns";
 import { useTableColumns } from "./use-table-columns";
 import RecordDialog from "./record-dialog";
@@ -160,7 +161,7 @@ export default function LiveLeads({ staffAccess }: { staffAccess?: StaffAccess }
 
   function actions(row: Lead, onRecord = false) {
     return <div className="flex flex-wrap gap-3 text-sm">
-      {!onRecord && canEditLead && <button type="button" className="text-indigo-700" onClick={() => openForm(row)}>Edit</button>}
+      {!onRecord && canEditLead && <button type="button" className="text-indigo-700" aria-label={`Edit ${row.name}`} title="Edit enquiry" onClick={() => openForm(row)}><Pencil size={16} aria-hidden="true"/></button>}
       {canRead("customerId") && row.customerId
         ? canOpenCustomer
           ? <button type="button" className="font-medium text-indigo-700 hover:underline"

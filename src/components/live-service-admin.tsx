@@ -1,4 +1,5 @@
 "use client";
+import { Pencil } from "lucide-react";
 import CustomerLookup from "./customer-lookup";
 
 import {useNewAssetFields,NewAssetFields,NewRecordFields,useNewRecordFields} from "./new-asset-fields";
@@ -28,6 +29,7 @@ export default function LiveServiceAdmin({mode}:{mode:string}){
  const canCreateWarranty=staffAccess.can("Warranty","CREATE")&&["assetId","type","startDate","endDate","terms"].every(key=>staffAccess.canEdit("Warranty",key));
  const canEditWarranty=staffAccess.can("Warranty","EDIT")&&["assetId","type","startDate","endDate","terms"].every(key=>staffAccess.canEdit("Warranty",key));
  const [data,setData]=useState<Data>({technicians:[],assets:[],warranties:[],products:[],customers:[]});
+ const [warrantyOpen,setWarrantyOpen]=useState(false);
  const [staff,setStaff]=useState(staffBlank),[asset,setAsset]=useState(assetBlank),[warranty,setWarranty]=useState(warrantyBlank);
  const [query,setQuery]=useState(""),[filter,setFilter]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
  const assetFields=useNewAssetFields(),warrantyFields=useNewRecordFields("Warranty");
@@ -53,7 +55,7 @@ export default function LiveServiceAdmin({mode}:{mode:string}){
    if(!response.ok)throw Error(result.error);
    if(body.action==="technician")setStaff(staffBlank);
    if(body.action==="asset"){setAsset(assetBlank);assetFields.setValues({});setWarranty(previous=>({...previous,assetId:result.id}))}
-   if(body.action==="warranty"){setWarranty(warrantyBlank);warrantyFields.setValues({})}
+   if(body.action==="warranty"){setWarrantyOpen(false);setWarranty(warrantyBlank);warrantyFields.setValues({})}
    setRevision(value=>value+1);
   }catch(cause){setError(cause instanceof Error?cause.message:"Operation failed")}
   finally{setBusy(false)}
@@ -82,7 +84,8 @@ export default function LiveServiceAdmin({mode}:{mode:string}){
     </div>)}
    </article>)}</div>
   </>:<>
-   {(canCreateAsset||canCreateWarranty||canEditWarranty)&&<div className="grid gap-4 xl:grid-cols-2">
+   {canCreateWarranty&&<button type="button" className={btn} onClick={()=>{setWarranty(warrantyBlank);warrantyFields.setValues({});setWarrantyOpen(true)}}>New warranty</button>}
+   {(canCreateAsset||warrantyOpen)&&<div className="grid gap-4 xl:grid-cols-2">
     {canCreateAsset&&
     <form className="space-y-3 rounded-2xl border bg-white p-5" onSubmit={event=>{event.preventDefault();save({action:"asset",...asset,assetCustomValues:assetFields.values})}}>
      <h2 className="font-bold">Register customer device</h2>
@@ -93,7 +96,7 @@ export default function LiveServiceAdmin({mode}:{mode:string}){
      <button disabled={busy||!assetFields.fields} className={btn}>Save device</button>
     </form>}
 
-    {(canCreateWarranty||canEditWarranty)&&
+    {warrantyOpen&&(warranty.id?canEditWarranty:canCreateWarranty)&&
     <form className="space-y-3 rounded-2xl border bg-white p-5" onSubmit={event=>{event.preventDefault();save({action:"warranty",...warranty})}}>
      <h2 className="font-bold">{warranty.id?"Edit warranty":"Register warranty"}</h2>
      <select required className={field} value={warranty.assetId} onChange={event=>setWarranty({...warranty,assetId:event.target.value})}><option value="">Select device</option>{data.assets.map(item=><option key={item.id} value={item.id}>{item.customer.name} · {item.brand} {item.model} · {item.serialNumber||"No serial"}</option>)}</select>
@@ -102,7 +105,7 @@ export default function LiveServiceAdmin({mode}:{mode:string}){
      <textarea className={field} placeholder="Warranty terms" value={warranty.terms} onChange={event=>setWarranty({...warranty,terms:event.target.value})}/>
      {!warranty.id&&<NewRecordFields state={warrantyFields}/>}
      <button disabled={busy||(!warranty.id&&!warrantyFields.fields)} className={btn}>Save warranty</button>
-     <button type="button" className="ml-3" onClick={()=>{setWarranty(warrantyBlank);warrantyFields.setValues({})}}>Clear</button>
+     <button type="button" className="ml-3" onClick={()=>{setWarrantyOpen(false);setWarranty(warrantyBlank);warrantyFields.setValues({})}}>Cancel</button>
     </form>}
    </div>}
 
@@ -121,7 +124,7 @@ export default function LiveServiceAdmin({mode}:{mode:string}){
     <h3 className="font-bold">{item.asset.customer.name} · {item.asset.brand} {item.asset.model}</h3>
     <p>{item.type} · {warrantyStatus(item.startDate,item.endDate)} · {date(item.startDate)} – {date(item.endDate)}</p>
     <p>{item.asset.serialNumber} · {item.terms}</p>
-    <div className="mt-2 flex gap-4">{canEditWarranty&&<button className="text-indigo-700" onClick={()=>setWarranty({id:item.id,assetId:item.asset.id,type:item.type,startDate:date(item.startDate),endDate:date(item.endDate),terms:item.terms||""})}>Edit warranty</button>}<OpenRecordPage entity="Warranty" id={item.id}/></div>
+    <div className="mt-2 flex gap-4">{canEditWarranty&&<button className="text-indigo-700" type="button" aria-label={`Edit warranty for ${item.asset.customer.name}`} title="Edit warranty" onClick={()=>{setWarranty({id:item.id,assetId:item.asset.id,type:item.type,startDate:date(item.startDate),endDate:date(item.endDate),terms:item.terms||""});setWarrantyOpen(true)}}><Pencil size={16} aria-hidden="true"/></button>}<OpenRecordPage entity="Warranty" id={item.id}/></div>
    </article>)}
   </>}
  </section>;

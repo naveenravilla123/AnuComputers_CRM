@@ -1,5 +1,7 @@
 "use client";
 
+import { Pencil, Plus } from "lucide-react";
+import RecordDialog from "./record-dialog";
 import { useEffect, useState } from "react";
 import { closeCrmRecord, navigateSetup, openCrmRecord, useCrmUrl } from "@/lib/crm-navigation";
 import { recordSystemFields } from "@/lib/setup-metadata";
@@ -112,6 +114,7 @@ export default function CustomObjects({ workspaceObject, settings, standardField
   const [definition, setDefinition] = useState({ key: "", name: "", lookup: "" });
   const [keyEdited, setKeyEdited] = useState(false);
   const [draft, setDraft] = useState<{ id?: string; name: string; lookupId: string; values: Values }>({ name: "", lookupId: "", values: {} });
+  const [createOpen, setCreateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const data = useRecords(object, revision);
@@ -151,6 +154,7 @@ export default function CustomObjects({ workspaceObject, settings, standardField
         window.dispatchEvent(new Event(workspaceNavigationChanged));
       }
       setRenameLabel(null);
+      setCreateOpen(false);
       resetRecord();
       setFieldDraft(null);
       setRevision(value => value + 1);
@@ -161,13 +165,46 @@ export default function CustomObjects({ workspaceObject, settings, standardField
     }
   }
 
-  const editRecord = ({ id, record }: RecordRow) => setDraft({
-    id, name: record.name, lookupId: record.lookupId ?? "", values: record.values ?? {},
-  });
+  const editRecord = ({ id, record }: RecordRow) => {
+    setError("");
+    setDraft({ id, name: record.name, lookupId: record.lookupId ?? "", values: record.values ?? {} });
+  };
+
+  const closeEditor = () => { setCreateOpen(false); resetRecord(); setError(""); };
+  const editorTitle = (current: CustomObject) => (draft.id ? "Edit " : "New ") + current.definition.name;
+  const submitRecord: React.FormEventHandler<HTMLFormElement> = event => {
+    event.preventDefault();
+    void save({ action: "save", object, ...draft });
+  };
+  const recordFields = (current: CustomObject) => <MetadataFields sections={layoutSections} fields={[
+          {key:"name",label:"Record Name",type:"TEXT",required:true},
+          ...(current.definition.lookup ? [{key:"lookupId",label:"Related record",type:"TEXT",required:false}] : []),
+          ...(current.definition.fields ?? []).map(field=>({
+            ...field, type:normalizeFieldType(field.type), required:!!field.required,
+            options:field.type==="LOOKUP" ? [field.target] : field.options,
+          })),
+        ]} values={{ ...draft.values, name:draft.name, lookupId:draft.lookupId }}
+          onChange={(key,value)=>setDraft(previous=>key==="name"||key==="lookupId"
+            ? { ...previous, [key]:String(value) }
+            : { ...previous, values:{...previous.values,[key]:value} })}
+          renderCustomField={field=>field.key==="name"
+            ? <label>Record Name *<input className={input} required maxLength={100} value={draft.name}
+              onChange={event=>setDraft(previous=>({...previous,name:event.target.value}))}/></label>
+            : field.key==="lookupId" ? <label>Related record<select className={input} value={draft.lookupId}
+              onChange={event=>setDraft(previous=>({...previous,lookupId:event.target.value}))}>
+              <option value="">None</option>
+              {related.records.map(row=><option key={row.id} value={row.id}>{row.record.name}</option>)}
+            </select></label> : null}/>;
 
   const renderRecords = (current: CustomObject) => <>
       {workspaceObject ? recordId && <button type="button" onClick={() => { resetRecord(); closeCrmRecord(); }}>← Back to records</button>
         : <h4 className="border-t pt-4 font-semibold">Records</h4>}
+      {workspaceObject && !recordId && <header className="flex items-center justify-between gap-3">
+        <h2 className="font-semibold">Records</h2>
+        <button type="button" className={`${button} inline-flex items-center gap-2`} onClick={() => { closeEditor(); setCreateOpen(true); }}>
+          <Plus size={16} aria-hidden="true"/>New {current.definition.name}
+        </button>
+      </header>}
       {workspaceObject && recordId && data.loaded && !selectedRecord && !data.error && <p role="status">Record unavailable.</p>}
       {selectedRecord && <section className="space-y-3 rounded border p-4">
         <div className="flex justify-between gap-3">
@@ -188,29 +225,14 @@ export default function CustomObjects({ workspaceObject, settings, standardField
         </fieldset>)}
         <RelatedLists object={object} id={selectedRecord.id} revision={revision}/>
       </section>}
-      {(!workspaceObject || !recordId || draft.id === recordId) && <form className="space-y-2" onSubmit={event => {
-        event.preventDefault();
-        void save({ action: "save", object, ...draft });
-      }}>
-        <MetadataFields sections={layoutSections} fields={[
-          {key:"name",label:"Record Name",type:"TEXT",required:true},
-          ...(current.definition.lookup ? [{key:"lookupId",label:"Related record",type:"TEXT",required:false}] : []),
-          ...(current.definition.fields ?? []).map(field=>({
-            ...field, type:normalizeFieldType(field.type), required:!!field.required,
-            options:field.type==="LOOKUP" ? [field.target] : field.options,
-          })),
-        ]} values={{ ...draft.values, name:draft.name, lookupId:draft.lookupId }}
-          onChange={(key,value)=>setDraft(previous=>key==="name"||key==="lookupId"
-            ? { ...previous, [key]:String(value) }
-            : { ...previous, values:{...previous.values,[key]:value} })}
-          renderCustomField={field=>field.key==="name"
-            ? <label>Record Name *<input className={input} required maxLength={100} value={draft.name}
-              onChange={event=>setDraft(previous=>({...previous,name:event.target.value}))}/></label>
-            : field.key==="lookupId" ? <label>Related record<select className={input} value={draft.lookupId}
-              onChange={event=>setDraft(previous=>({...previous,lookupId:event.target.value}))}>
-              <option value="">None</option>
-              {related.records.map(row=><option key={row.id} value={row.id}>{row.record.name}</option>)}
-            </select></label> : null}/>
+      {workspaceObject ? (createOpen || draft.id) && <RecordDialog label={editorTitle(current)} onSubmit={submitRecord}
+        actions={<><button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={closeEditor}>Cancel</button>
+          <button type="submit" className={button} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+        <h2 className="text-lg font-semibold">{editorTitle(current)}</h2>
+        {error && <p role="alert" className="text-red-700">{error}</p>}
+        {recordFields(current)}
+      </RecordDialog> : <form className="space-y-2" onSubmit={submitRecord}>
+        {recordFields(current)}
         <button className={button} disabled={busy}>{draft.id ? "Save record" : "Create record"}</button>
         {draft.id && <button type="button" className="ml-2" onClick={resetRecord}>Cancel edit</button>}
       </form>}
@@ -226,7 +248,7 @@ export default function CustomObjects({ workspaceObject, settings, standardField
   </>;
 
   if (workspaceObject) return <section className="space-y-4 rounded-xl border bg-white p-5">
-    {(error || data.error) && <p role="alert">{error || data.error}</p>}
+    {data.error && <p role="alert">{data.error}</p>}
     {!data.loaded && <p role="status">Loading records…</p>}
     {data.loaded && !current && !data.error && <p role="status">Custom object unavailable.</p>}
     {current && renderRecords(current)}
@@ -415,7 +437,7 @@ function CustomRecordTable({ rows, columns, onOpen, onEdit }: {
         ? <button type="button" className="font-medium text-indigo-700" onClick={()=>onOpen(row.id)}>{row.record.name}</button>
         : formatTableCell(key.startsWith("field:") ? row.record.values?.[key.slice(6)] : row.record[key as keyof RecordRow["record"]])}</td>)}
       <td className="space-x-3 p-2">{!columns.some(column=>column.key==="name")&&<button type="button" className="text-indigo-700" onClick={()=>onOpen(row.id)}>Open</button>}
-        <button type="button" className="text-indigo-700" onClick={()=>onEdit(row)}>Edit record</button></td>
+        <button type="button" className="text-indigo-700" aria-label={`Edit ${row.record.name}`} title="Edit record" onClick={()=>onEdit(row)}><Pencil size={16} aria-hidden="true"/></button></td>
     </tr>)}</tbody>
   </table>{!rows.length&&<p className="p-3 text-slate-500">No records found.</p>}</div>;
 }

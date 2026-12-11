@@ -47,8 +47,8 @@ function recordParents(): string[] {
   return Array.isArray(parents) ? parents : [];
 }
 
-export function openCrmRecord({ entity, id }: RecordRef) {
-  writeCrmUrl({ object: entity, record: id, tab: null }, [...recordParents(), window.location.search]);
+export function openCrmRecord({ entity, id }: RecordRef, tab: string | null = null) {
+  writeCrmUrl({ object: entity, record: id, tab }, [...recordParents(), window.location.search]);
 }
 
 export function navigateRecordTab(tab: string) {
