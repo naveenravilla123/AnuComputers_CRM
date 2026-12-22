@@ -1,6 +1,7 @@
 "use client";
 
 import {useCallback,useEffect,useMemo,useState} from "react";
+import Image from "next/image";
 import {
   Home,Boxes,BriefcaseBusiness,ClipboardList,FileText,Headphones,LogOut,Package,RefreshCw,
   MessageSquare,ReceiptText,ShieldCheck,ShoppingCart,Truck,Users,Wrench,UserRoundPlus,Wallet,
@@ -159,7 +160,7 @@ export default function StaffPortal(){
   if(!ready)return <main className="grid min-h-screen place-items-center bg-slate-50 text-sm text-slate-500">Loading your workspace…</main>;
   if(!user)return <main className="grid min-h-screen place-items-center bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-100 via-slate-50 to-white p-4">
     <div className="w-full max-w-md rounded-3xl border border-white bg-white/90 p-8 shadow-xl shadow-indigo-950/5">
-      <div className="mb-7 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-indigo-600 text-white"><BriefcaseBusiness size={23}/></div><div><p className="font-bold text-slate-900">Anu Computers</p><p className="text-sm text-slate-500">Staff workspace</p></div></div>
+      <div className="mb-7 flex items-center gap-3"><Image src="/anu-computers-logo.png" alt="Anu Computers" width={142} height={60} priority className="h-14 w-32 object-contain"/><div><p className="font-bold text-slate-900">Staff workspace</p><p className="text-sm text-slate-500">Secure CRM access</p></div></div>
       <h1 className="text-2xl font-bold tracking-tight text-slate-900">Welcome back</h1><p className="mb-6 mt-1 text-sm text-slate-500">Sign in to open the CRM modules assigned to your profile.</p>
       {error&&<p role="alert" className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
       <form className="space-y-4" onSubmit={event=>{event.preventDefault();authenticate("login")}}>
@@ -173,7 +174,7 @@ export default function StaffPortal(){
 
   return <main className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
     <aside className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:border-b-0 lg:border-r">
-      <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-5"><div className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-600 text-white"><BriefcaseBusiness size={20}/></div><div><p className="font-bold">Anu Computers</p><p className="text-xs text-slate-500">Staff workspace</p></div></div>
+      <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-4"><Image src="/anu-computers-logo.png" alt="Anu Computers" width={132} height={56} priority className="h-12 w-28 object-contain"/><div><p className="font-bold">Staff workspace</p><p className="text-xs text-slate-500">Sales &amp; service</p></div></div>
       <nav aria-label="CRM modules" className="flex gap-1 overflow-x-auto p-3 lg:flex-1 lg:flex-col lg:overflow-y-auto">
         {sidebar.map(({group,entries})=>{
           return <div key={group} className="lg:mb-5">

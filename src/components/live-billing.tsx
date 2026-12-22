@@ -10,7 +10,7 @@ type Payment={id:string;amount:string;method:string;reference:string|null;paidAt
 type Invoice={id:string;number:string;status:string;subtotal:string;tax:string;discount:string;total:string;customer:{name:string;phone:string};payments:Payment[];order:{items:{id:string;qty:number;unitPrice:string;product:{name:string}}[]}|null};
 type Data={customers:{id:string;name:string;phone:string}[];products:{id:string;name:string;sku:string;price:string;stocks:{branchId:string;qty:number;reserved:number}[]}[];branches:{id:string;name:string}[];orders:{id:string;number:string;total:string;customer:{name:string}}[];invoices:Invoice[]};
 const field="w-full rounded-xl border bg-white p-3 text-sm";
-const btn="rounded-xl bg-[#6256dc] px-4 py-3 text-sm font-bold text-white disabled:opacity-50";
+const btn="rounded-xl bg-[#00535b] px-4 py-3 text-sm font-bold text-white disabled:opacity-50";
 const money=(v:number|string)=>"₹"+Number(v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
 const paid=(i:Invoice)=>i.payments.reduce((n,p)=>n+Math.round(Number(p.amount)*100),0)/100;
 const balance=(i:Invoice)=>Math.max(0,(Math.round(Number(i.total)*100)-Math.round(paid(i)*100))/100);

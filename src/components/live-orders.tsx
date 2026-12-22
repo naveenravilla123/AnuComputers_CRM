@@ -10,7 +10,7 @@ type Item={productId:string;qty:number;unitPrice:string};
 type Data={customers:{id:string;name:string;phone:string}[];products:{id:string;name:string;sku:string;price:string;stocks:{branchId:string;qty:number;reserved:number}[]}[];branches:{id:string;name:string}[];orders:{id:string;number:string;status:string;total:string;customer:{name:string};items:{id:string;qty:number;unitPrice:string;product:{name:string}}[]}[];branchByOrder:Record<string,string>;reservationAvailability?:Record<string,Record<string,boolean>>};
 const blank=()=>({productId:"",qty:1,unitPrice:"0"});
 const field="w-full rounded-xl border bg-white p-3 text-sm";
-const btn="rounded-xl bg-[#6256dc] px-4 py-3 text-sm font-bold text-white disabled:opacity-50";
+const btn="rounded-xl bg-[#00535b] px-4 py-3 text-sm font-bold text-white disabled:opacity-50";
 
 export default function LiveOrders(){
  const staff=useStaffAccess();

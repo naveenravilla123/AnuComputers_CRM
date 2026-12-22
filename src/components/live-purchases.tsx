@@ -11,7 +11,7 @@ type Data={suppliers:Supplier[];products:{id:string;name:string;sku:string;cost:
 const empty={id:"",name:"",phone:"",email:"",gstin:""};
 const newItem=()=>({productId:"",qty:1,cost:"0"});
 const input="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm";
-const btn="rounded-xl bg-[#6256dc] px-4 py-3 text-sm font-semibold text-white disabled:opacity-50";
+const btn="rounded-xl bg-[#00535b] px-4 py-3 text-sm font-semibold text-white disabled:opacity-50";
 export default function LivePurchases({mode}:{mode:string}){
 const access=useStaffAccess();
 const canCreateSupplier=access.can("Supplier","CREATE")&&["name","phone","email","gstin"].every(key=>access.canEdit("Supplier",key));

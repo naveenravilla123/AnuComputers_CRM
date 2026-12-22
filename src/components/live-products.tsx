@@ -106,7 +106,7 @@ export default function LiveProducts({open,onClose}:{open:boolean;onClose:()=>vo
   <div className="flex flex-wrap items-center justify-between gap-3">
    <input className="rounded-xl border bg-white p-3 text-sm" aria-label="Search products" placeholder="Search products or SKU" value={query} onChange={e=>setQuery(e.target.value)}/>
    <select aria-label="Product status" className="rounded-lg border bg-white p-2 text-sm" value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
-   {canCreate&&<button onClick={()=>{setForm(blank);setEditing(true);setError("")}} className="flex items-center gap-2 rounded-xl bg-[#6256dc] px-4 py-3 text-white"><Plus size={18}/> New product</button>}
+   {canCreate&&<button onClick={()=>{setForm(blank);setEditing(true);setError("")}} className="flex items-center gap-2 rounded-xl bg-[#00535b] px-4 py-3 text-white"><Plus size={18}/> New product</button>}
   </div>
   {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-red-700">{error}</p>}
   <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[760px] text-left text-sm">
@@ -119,7 +119,7 @@ export default function LiveProducts({open,onClose}:{open:boolean;onClose:()=>vo
    </tr>)}</tbody>
   </table></div>
   {!filtered.length&&<p className="rounded-xl bg-white p-10 text-center text-slate-500">{busy?"Loading products…":"No products found. Add your first product."}</p>}
-  {editing&&<RecordDialog label={form.id?"Edit product":"New product"} width="max-w-2xl" onSubmit={e=>{e.preventDefault();save()}} actions={<button disabled={busy||!metadata} className="disabled:opacity-50 rounded-xl bg-[#6256dc] p-3 font-bold text-white">{busy?"Saving…":"Save product"}</button>}>
+  {editing&&<RecordDialog label={form.id?"Edit product":"New product"} width="max-w-2xl" onSubmit={e=>{e.preventDefault();save()}} actions={<button disabled={busy||!metadata} className="disabled:opacity-50 rounded-xl bg-[#00535b] p-3 font-bold text-white">{busy?"Saving…":"Save product"}</button>}>
    <div className="mb-5 flex justify-between"><h2 className="text-xl font-bold">{form.id?"Edit":"New"} product</h2><button type="button" aria-label="Close product form" onClick={()=>setEditing(false)}><X/></button></div>
    {metadata&&<MetadataFields fields={productFormFields} sections={metadata.sections} values={{...form,...custom}} onChange={(key,value)=>{
     if(metadata.fields.some(field=>field.key===key)){setCustom(previous=>({...previous,[key]:value}));return}
