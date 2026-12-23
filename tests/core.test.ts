@@ -213,3 +213,30 @@ test("staff permission helper requires the exact object action",async()=>{
  assert.equal(hasStaffPermission({permissions:["Product:READ"]},"Product","EDIT"),false);
  assert.equal(hasStaffPermission(null,"Product","READ"),false);
 });
+
+test("field creation appends to saved default layout without changing its section placement", async () => {
+ const { addFieldToDefaultLayouts, appendDefaultField } = await import("../src/lib/default-layout-fields");
+ const sections = [
+  { name: "Contract", columns: 1, fields: ["name"] },
+  { name: "System Information", columns: 2, fields: ["owner"] },
+ ];
+ const expected = [sections[0], { name: "Additional details", columns: 2, fields: ["renewal__c"] }, sections[1]];
+ const changes: unknown[] = [];
+ const db = { businessSetting: {
+  findMany: async ({ where }: { where: { key: { in: string[] } } }) => {
+   assert.deepEqual(where.key.in, ["setup.namedLayout.custom:amc__c.default", "setup.layout.custom:amc__c"]);
+   return [{ key: where.key.in[0], value: { id: "default", name: "Default layout", sections } },
+    { key: where.key.in[1], value: sections }];
+  },
+  update: async (change: unknown) => { changes.push(change); },
+ } } as unknown as Parameters<typeof addFieldToDefaultLayouts>[0];
+ await addFieldToDefaultLayouts(db, "custom:amc__c", "renewal__c");
+ assert.deepEqual(changes, [
+  { where: { key: "setup.namedLayout.custom:amc__c.default" }, data: { value: { id: "default", name: "Default layout", sections: expected } } },
+  { where: { key: "setup.layout.custom:amc__c" }, data: { value: expected } },
+ ]);
+ assert.equal(appendDefaultField(expected, "renewal__c"), undefined);
+ assert.deepEqual(appendDefaultField(expected, "notes__c"), [
+  sections[0], { ...expected[1], fields: ["renewal__c", "notes__c"] }, sections[1],
+ ]);
+});

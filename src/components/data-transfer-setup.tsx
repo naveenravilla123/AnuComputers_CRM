@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { csvSizeLimit, importLimit, type TransferEntity } from "@/lib/crm-csv";
+import { useEffect, useState } from "react";
+import { csvSizeLimit, importLimit } from "@/lib/crm-csv";
 
 type Result = {
   total: number;
@@ -14,14 +14,27 @@ const primary = "rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white";
 const secondary = "rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-800";
 
 export default function DataTransferSetup() {
-  const [entity, setEntity] = useState<TransferEntity>("Customer");
+  const [entity, setEntity] = useState("Customer");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"preview" | "import" | null>(null);
   const [downloading, setDownloading] = useState(false);
-  const base = "/api/setup/data-transfer?entity=" + entity;
-  const label = entity === "Customer" ? "Customers" : "Enquiries";
+  const [objects, setObjects] = useState<{ key: string; label: string }[]>([]);
+  const base = "/api/setup/data-transfer?entity=" + encodeURIComponent(entity);
+  const label = objects.find(object => object.key === entity)?.label ?? "records";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/setup/data-transfer", { signal: controller.signal, cache: "no-store" }).then(async response => {
+      const body = await response.json();
+      if (!response.ok) throw Error(body.error);
+      if (!controller.signal.aborted) setObjects(body.objects);
+    }).catch(reason => {
+      if (!controller.signal.aborted) setError(reason.message);
+    });
+    return () => controller.abort();
+  }, []);
 
   async function download(mode: "template" | "export") {
     setDownloading(true);
@@ -32,7 +45,7 @@ export default function DataTransferSetup() {
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = label.toLowerCase() + (mode === "template" ? "-template" : "") + ".csv";
+      link.download = response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "records.csv";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (reason) {
@@ -66,26 +79,27 @@ export default function DataTransferSetup() {
     <div className="flex flex-wrap items-end gap-3">
       <label className="min-w-48 text-sm font-semibold">Object
         <select className="mt-1 block w-full rounded-lg border px-3 py-2" value={entity}
-          disabled={!!busy || downloading}
+          disabled={!objects.length || !!busy || downloading}
           onChange={event => {
-            setEntity(event.target.value as TransferEntity);
+            setEntity(event.target.value);
             setFile(null);
             setResult(null);
             setError("");
           }}>
-          <option value="Customer">Customers</option>
-          <option value="Lead">Enquiries (Leads)</option>
+          {objects.map(object => <option key={object.key} value={object.key}>{object.label}</option>)}
         </select>
       </label>
-      <button type="button" className={secondary} disabled={downloading || !!busy} onClick={() => void download("template")}>Download template</button>
-      <button type="button" className={secondary} disabled={downloading || !!busy} onClick={() => void download("export")}>Export {label}</button>
+      <button type="button" className={secondary} disabled={!objects.length || downloading || !!busy} onClick={() => void download("template")}>Download template</button>
+      <button type="button" className={secondary} disabled={!objects.length || downloading || !!busy} onClick={() => void download("export")}>Export {label}</button>
     </div>
 
     <div className="space-y-3 border-t border-slate-200 pt-5">
       <h3 className="font-semibold">Import {label}</h3>
       <p className="text-sm text-slate-600">
         Upload a UTF-8 CSV with up to {importLimit} rows and a file size of 512 KB or less. The template includes your CRM custom fields.
-        Import creates new records. Correct any duplicate or invalid rows before importing.
+        Import creates records. Leave the ID blank to generate one, or keep source IDs when migrating related records.
+        Use record IDs in lookup columns and import parent records before their related records.
+        For Branch and Staff, a blank Business ID uses the current company.
       </p>
       <label className="text-sm font-semibold">CSV file
         <input type="file" key={entity} accept=".csv,text/csv" disabled={!!busy} className="mt-1 block max-w-full text-sm"
@@ -98,11 +112,11 @@ export default function DataTransferSetup() {
           }}/>
       </label>
       <div className="flex flex-wrap gap-3">
-        <button type="button" className={secondary} disabled={!file || !!busy || downloading} onClick={() => void upload("preview")}>
+        <button type="button" className={secondary} disabled={!objects.length || !file || !!busy || downloading} onClick={() => void upload("preview")}>
           {busy === "preview" ? "Checking rows…" : "Preview import"}
         </button>
         {result && result.imported === undefined && result.valid > 0 && !result.issues.length &&
-          <button type="button" className={primary} disabled={!!busy || downloading} onClick={() => void upload("import")}>
+          <button type="button" className={primary} disabled={!objects.length || !!busy || downloading} onClick={() => void upload("import")}>
             Import {result.valid} {label.toLowerCase()}
           </button>}
       </div>

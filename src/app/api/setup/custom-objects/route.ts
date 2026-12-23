@@ -1,3 +1,4 @@
+import { addFieldToDefaultLayouts } from "@/lib/default-layout-fields";
 import type { Prisma } from "@prisma/client";
 import {lookupTargetExists, lookupRecordExists} from "@/lib/lookup-targets";
 import { NextRequest, NextResponse } from "next/server";
@@ -177,6 +178,7 @@ export async function POST(request: NextRequest) {
           where: { key: definitionKey },
           data: { value: { ...config, fields } },
         });
+        if (input.action === "addField") await addFieldToDefaultLayouts(tx, "custom:" + object, key);
         await audit(input.action === "addField" ? "CUSTOM_OBJECT_FIELD_ADDED"
           : input.action === "editField" ? "CUSTOM_OBJECT_FIELD_UPDATED" : "CUSTOM_OBJECT_FIELD_DELETED");
         return { field: key };

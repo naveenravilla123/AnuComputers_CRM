@@ -1,9 +1,4 @@
-export const transferEntities = ["Customer", "Lead"] as const;
-export type TransferEntity = typeof transferEntities[number];
-export const transferColumns = {
-  Customer: ["name", "phone", "email", "address", "source"],
-  Lead: ["name", "phone", "interest", "source", "stage"],
-} as const;
+type DuplicateEntity = "Customer" | "Lead";
 export const importLimit = 200;
 export const csvSizeLimit = 512 * 1024;
 
@@ -72,7 +67,7 @@ export function encodeCsv(headers: readonly string[], records: unknown[][]): str
   return "\uFEFF" + [headers, ...records].map(row => row.map(csvCell).join(",")).join("\r\n");
 }
 
-export function duplicateKey(entity: TransferEntity, row: { name: string; phone?: string | null; interest?: string | null }) {
+export function duplicateKey(entity: DuplicateEntity, row: { name: string; phone?: string | null; interest?: string | null }) {
   const phone = row.phone?.trim() ?? "";
   const normalized = phone.replace(/[()\s-]/g, "").replace(/^\+/, "");
   if (entity === "Customer") return normalized;
