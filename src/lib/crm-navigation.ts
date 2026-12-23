@@ -31,7 +31,11 @@ function writeCrmUrl(changes: Record<string, string | null>, parents: string[] =
 }
 
 export function navigateModule(module: string) {
-  writeCrmUrl({ module, setup: null, customObject: null, object: null, record: null, tab: null });
+  writeCrmUrl({ module, serviceView: null, setup: null, customObject: null, object: null, record: null, tab: null });
+}
+
+export function navigateAmcContracts() {
+  writeCrmUrl({ module: "Service Cases", serviceView: "amc", setup: null, customObject: null, object: null, record: null, tab: null });
 }
 
 export function navigateSetup(section: string) {

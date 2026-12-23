@@ -3,7 +3,7 @@
 import { Pencil, Plus } from "lucide-react";
 import RecordDialog from "./record-dialog";
 import { useEffect, useState } from "react";
-import { closeCrmRecord, navigateSetup, openCrmRecord, useCrmUrl } from "@/lib/crm-navigation";
+import { navigateAmcContracts, closeCrmRecord, navigateSetup, openCrmRecord, useCrmUrl } from "@/lib/crm-navigation";
 import { recordSystemFields } from "@/lib/setup-metadata";
 import { objectManagerCatalog } from "@/lib/object-manager-catalog";
 import { fieldLabel } from "@/lib/setup-metadata";
@@ -231,6 +231,8 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
     {data.error && <p role="alert">{data.error}</p>}
     {!data.loaded && <p role="status">Loading records…</p>}
     {data.loaded && !current && !data.error && <p role="status">Custom object unavailable.</p>}
+    {current && !recordId && (/^amc(?:__c)?$/i.test(current.key)||/^amc$/i.test(current.definition.name.trim()))&&
+      <button type="button" className="rounded border px-3 py-2 text-indigo-700" onClick={navigateAmcContracts}>Manage service coverage and AMC invoices</button>}
     {current && renderRecords(current)}
   </section>;
 

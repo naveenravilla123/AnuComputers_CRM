@@ -1,3 +1,4 @@
+import { amcInvoicePrefix } from "@/lib/amc-records";
 import Image from "next/image";
 import {cookies} from "next/headers";
 import {notFound} from "next/navigation";
@@ -9,12 +10,14 @@ export const dynamic="force-dynamic";
 
 export default async function InvoicePage({params}:{params:{id:string}}){
   if(!await validSession(cookies().get("anu_session")?.value))notFound();
-  const [i,b,g]=await Promise.all([
+  const [i,b,g,amc]=await Promise.all([
     prisma.invoice.findUnique({where:{id:params.id},include:{customer:true,payments:true,order:{include:{items:{include:{product:true}}}}}}),
     prisma.business.findUnique({where:{slug:"anu-computers"}}),
     prisma.businessSetting.findUnique({where:{key:"gst.invoice."+params.id}}),
+    prisma.businessSetting.findUnique({where:{key:amcInvoicePrefix+params.id}}),
   ]);
   if(!i)notFound();
+  const contract=amc?.value as {name:string;startDate:string;endDate:string}|undefined;
   const gst=g?.value as Record<string,string>|undefined;
   const money=(v:unknown)=>Number(v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
   const paid=i.payments.reduce((n,p)=>n+Number(p.amount),0);
@@ -43,7 +46,7 @@ export default async function InvoicePage({params}:{params:{id:string}}){
       <thead><tr className="border-b"><th>Item</th><th>Qty</th><th>Unit price (INR)</th><th>Amount (INR)</th></tr></thead>
       <tbody>
         {i.order?.items.map(p=><tr className="border-b" key={p.id}><td className="py-3">{p.product.name}</td><td>{p.qty}</td><td>{money(p.unitPrice)}</td><td>{money(Number(p.unitPrice)*p.qty)}</td></tr>)}
-        {!i.order&&<tr><td>Service charges</td><td>1</td><td>{money(i.subtotal)}</td><td>{money(i.subtotal)}</td></tr>}
+        {!i.order&&<tr><td>{contract ? `AMC annual fee · ${contract.name} (${contract.startDate} to ${contract.endDate})` : "Service charges"}</td><td>1</td><td>{money(i.subtotal)}</td><td>{money(i.subtotal)}</td></tr>}
       </tbody>
     </table>
     <section className="ml-auto mt-6 max-w-sm space-y-2">

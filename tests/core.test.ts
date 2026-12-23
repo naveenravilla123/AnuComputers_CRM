@@ -240,3 +240,28 @@ test("field creation appends to saved default layout without changing its sectio
   sections[0], { ...expected[1], fields: ["renewal__c", "notes__c"] }, sections[1],
  ]);
 });
+
+test("AMC coverage is device-specific and inclusive of both service dates in India", async () => {
+ const { activeCoverage, serviceDate, isFullyCovered, serviceStage } = await import("../src/lib/amc-policy");
+ const contract = { id:"amc-1", name:"Annual plan", customerId:"customer-1", startDate:"2026-12-24",
+  endDate:"2027-12-23", annualFee:"5000", visitFee:"0", coversLabour:true, coversParts:true, assetIds:["asset-1","asset-2"] };
+ assert.equal(serviceDate(new Date("2026-12-23T18:30:00Z")), "2026-12-24");
+ assert.equal(activeCoverage([contract],"asset-1","2026-12-23"),null);
+ assert.equal(activeCoverage([contract],"asset-3",contract.startDate),null);
+ assert.equal(activeCoverage([contract],"asset-2",contract.endDate)?.contractId,contract.id);
+ const coverage=activeCoverage([contract],"asset-1",contract.startDate);
+ assert.ok(isFullyCovered(coverage));
+ assert.ok(!isFullyCovered({ ...coverage!,visitFee:"50" }));
+ assert.equal(serviceStage("QUALITY_CHECK"),"In progress");
+});
+
+test("AMC invoices include only uncovered labour, parts and the applicable visit fee", async () => {
+ const { Prisma } = await import("@prisma/client");
+ const { billableServiceSubtotal } = await import("../src/lib/amc-records");
+ const tasks=[{laborCost:new Prisma.Decimal(300),parts:[{cost:new Prisma.Decimal(120),qty:2}]}];
+ const coverage={contractId:"amc-1",contractName:"Annual plan",startDate:"2026-12-24",endDate:"2027-12-23",
+  visitFee:"50",coversLabour:true,coversParts:false};
+ assert.equal(billableServiceSubtotal(tasks).toString(),"540");
+ assert.equal(billableServiceSubtotal(tasks,coverage).toString(),"290");
+ assert.equal(billableServiceSubtotal(tasks,{...coverage,coversParts:true,visitFee:"0"}).toString(),"0");
+});
