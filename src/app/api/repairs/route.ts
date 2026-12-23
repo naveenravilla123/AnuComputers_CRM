@@ -1,3 +1,4 @@
+import { auditedSalesWrite } from "@/lib/sales-audit";
 import {accessibleJobIds,canAccessServiceCase} from "@/lib/record-sharing";
 import {saveNewCustomValues} from "@/lib/new-custom-values";
 import {validateStandardOverrides} from "@/lib/standard-field-overrides";
@@ -68,7 +69,7 @@ export async function POST(r:NextRequest){
    assertStaffFieldEdits(staffUser,"ServiceCase",["status","approvedAt"]);
    assertStaffFieldEdits(staffUser,"JobCard",["status","deliveredAt"]);
   }
-  const result=await prisma.$transaction(async tx=>{
+  const result=await auditedSalesWrite(auth.access,async tx=>{
 if(x.action==="create"){const brand=String(x.brand||"").trim(),issue=String(x.issue||"").trim(),customerId=String(x.customerId||"");if(!brand||!issue||!customerId)throw new Error("Customer, device brand and issue required");const asset=await tx.asset.create({data:{customerId,brand,model:String(x.model||""),serialNumber:String(x.serialNumber||""),condition:String(x.condition||""),receivedAccessories:String(x.accessories||"")}});await validateStandardOverrides(tx,"Asset",asset);await saveNewCustomValues(tx,"Asset",asset.id,x.assetCustomValues,staffUser);await validateRecord(tx,"Asset",asset);const serviceCase=await tx.serviceCase.create({data:{customerId,assetId:asset.id,issue,priority:["NORMAL","HIGH","URGENT"].includes(x.priority)?x.priority:"NORMAL",jobs:{create:{}}}});await saveNewCustomValues(tx,"ServiceCase",serviceCase.id,x.caseCustomValues,staffUser);const job=await tx.jobCard.findFirstOrThrow({where:{caseId:serviceCase.id}});await saveNewCustomValues(tx,"JobCard",job.id,x.jobCustomValues,staffUser);await validateRecord(tx,"JobCard",job);return validateRecord(tx,"ServiceCase",serviceCase)}
 const c=await tx.serviceCase.findUniqueOrThrow({where:{id:String(x.id)},include:{jobs:{include:{parts:true}},invoices:true}});const job=c.jobs.find(j=>j.id===x.jobId)||c.jobs[0];if(!job)throw new Error("Job missing");
 if(x.action==="details"){if(!["RECEIVED","DIAGNOSIS"].includes(c.status))throw new Error("Diagnosis locked after estimate");const estimate=decimal(x.estimate),laborCost=decimal(x.laborCost);if(x.technicianId&&!await tx.staff.findFirst({where:{id:String(x.technicianId),active:true,role:"TECHNICIAN"}}))throw new Error("Invalid technician");await tx.jobCard.update({where:{id:job.id},data:{diagnosis:String(x.diagnosis||""),notes:String(x.notes||""),laborCost,technicianId:x.technicianId?String(x.technicianId):null}});return validateRecord(tx,"ServiceCase",await tx.serviceCase.update({where:{id:c.id},data:{estimate}}))}

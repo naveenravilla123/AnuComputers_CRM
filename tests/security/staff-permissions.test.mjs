@@ -22,7 +22,7 @@ test("field filtering and permission-set grants remain in place",()=>{
 });
 test("admin-only setup and staff deactivation enforced",()=>{
  assert.match(read("src/app/api/setup/route.ts"),/validSession/);
- assert.match(read("src/app/api/staff-accounts/route.ts"),/active:action==="enable"/);
+ assert.match(read("src/app/api/staff-accounts/route.ts"),/active:\s*action\s*===\s*"enable"/);
 });
 test("raw after-sales records not exposed to staff",()=>{
  assert.match(read("src/app/api/after-sales/route.ts"),/Staff after-sales history requires a record-scoped implementation/);

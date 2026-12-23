@@ -2,18 +2,21 @@
 
 import { useEffect, useState } from "react";
 
-type Staff = { id:string; name:string; email:string; role:string; active:boolean; provisioned:boolean; profileId:string | null };
+type Staff = { id:string; name:string; email:string; role:string; active:boolean; provisioned:boolean; profileId:string | null; permissionSetIds:string[] };
 type Profile = { id:string; name:string; role:string };
 const roles = ["SALES", "TECHNICIAN", "INVENTORY", "FINANCE"];
-const blank = { name:"", email:"", role:"SALES", profileId:"", password:"" };
+const blank = { name:"", email:"", role:"SALES", profileId:"", password:"", permissionSetIds:[] as string[] };
 const field = "mt-1 block w-full rounded-lg border px-3 py-2";
 const secondary = "rounded-lg border px-3 py-2";
 
 export default function StaffAccounts() {
+  const [adminAuditName, setAdminAuditName] = useState("");
   const [staff, setStaff] = useState<Staff[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [permissionSets, setPermissionSets] = useState<{id:string;name:string}[]>([]);
+  const [editingId, setEditingId] = useState("");
   const [form, setForm] = useState(blank);
-  const [editing, setEditing] = useState<{ id:string; action:"reset" | "profile"; value:string }>();
+  const [editing, setEditing] = useState<{ id:string; value:string }>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,7 +34,9 @@ export default function StaffAccounts() {
         if (!response.ok) throw Error(result.error);
         if (!controller.signal.aborted) {
           setStaff(result.staff);
+          setAdminAuditName(result.adminAuditName ?? "");
           setProfiles(result.profiles ?? []);
+          setPermissionSets(result.permissionSets ?? []);
           setLoaded(true);
         }
       }).catch(reason => { if (!controller.signal.aborted) setError(reason.message); });
@@ -50,8 +55,9 @@ export default function StaffAccounts() {
       if (!response.ok) throw Error((await response.json()).error);
       setForm(blank);
       setCreating(false);
+      setEditingId("");
       setEditing(undefined);
-      setNotice("User account saved.");
+      setNotice(body.action === "reset" ? "Password reset. The user can sign in with the new password." : "User account saved.");
       setRevision(value=>value+1);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to save user.");
@@ -63,7 +69,7 @@ export default function StaffAccounts() {
       .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   function profileOptions(role: string) {
-    return <><option value="">Default {role.toLowerCase()} profile</option>
+    return <><option value="">{role[0] + role.slice(1).toLowerCase()} (Standard)</option>
       {profiles.filter(profile=>profile.role===role).map(profile=><option key={profile.id} value={profile.id}>{profile.name}</option>)}</>;
   }
 
@@ -73,26 +79,46 @@ export default function StaffAccounts() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="text-lg font-semibold">Users</h3>
       {!creating && <button type="button" className="setup-primary" disabled={!loaded || busy}
-        onClick={()=>{setEditing(undefined);setCreating(true);}}>New user</button>}
+        onClick={()=>{setEditing(undefined);setEditingId("");setForm(blank);setCreating(true);}}>New user</button>}
     </div>
+    <details className="rounded border p-3">
+      <summary className="cursor-pointer font-medium">Administrator display name</summary>
+      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event=>{
+        event.preventDefault();void save({ action:"adminDisplayName",name:adminAuditName });
+      }}>
+        <label>Name shown in audit fields<input className={field} required maxLength={150} value={adminAuditName}
+          onChange={event=>setAdminAuditName(event.target.value)}/></label>
+        <button className={secondary} disabled={busy || !loaded}>Save name</button>
+      </form>
+    </details>
     <p className="text-sm text-slate-600">Staff sign in at <a className="text-indigo-700 underline" href="/staff">/staff</a>.</p>
-    {creating && <form className="space-y-4 rounded-xl border bg-slate-50 p-4" onSubmit={event=>{event.preventDefault();void save({action:"create",...form});}}>
-      <h4 className="font-semibold">New user</h4>
+    {creating && <form className="space-y-4 rounded-xl border bg-slate-50 p-4" onSubmit={event=>{event.preventDefault();void save({action:editingId?"edit":"create",id:editingId,...form});}}>
+      <h4 className="font-semibold">{editingId ? "Edit user" : "New user"}</h4>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
         <label>Full name<input required maxLength={150} autoComplete="name" className={field} value={form.name} onChange={event=>setForm({...form,name:event.target.value})}/></label>
         <label>Email<input required type="email" maxLength={254} autoComplete="email" className={field} value={form.email} onChange={event=>setForm({...form,email:event.target.value})}/></label>
-        <label>Role<select className={field} value={form.role} onChange={event=>setForm({...form,role:event.target.value,profileId:""})}>
+        <label>Role<select disabled={!!editingId} className={field} value={form.role} onChange={event=>setForm({...form,role:event.target.value,profileId:""})}>
           {roles.map(role=><option key={role}>{role}</option>)}
         </select></label>
         <label>Profile<select className={field} value={form.profileId} onChange={event=>setForm({...form,profileId:event.target.value})}>
           {profileOptions(form.role)}
         </select></label>
-        <label>Initial password<input required type="password" autoComplete="new-password" minLength={12} maxLength={256}
-          className={field} value={form.password} onChange={event=>setForm({...form,password:event.target.value})}/></label>
+        {!editingId && <label>Initial password<input required type="password" autoComplete="new-password" minLength={12} maxLength={256}
+          className={field} value={form.password} onChange={event=>setForm({...form,password:event.target.value})}/></label>}
+        <fieldset className="space-y-1 sm:col-span-2">
+          <legend>Permission sets</legend>
+          {!permissionSets.length && <p className="text-sm text-slate-600">Create a permission set in CRM Setup to assign it here.</p>}
+          {permissionSets.map(set => <label key={set.id} className="mr-4 inline-flex items-center gap-2">
+            <input type="checkbox" checked={form.permissionSetIds.includes(set.id)} onChange={event => setForm({
+              ...form, permissionSetIds: event.target.checked
+                ? [...form.permissionSetIds, set.id] : form.permissionSetIds.filter(id => id !== set.id),
+            })}/>{set.name}
+          </label>)}
+        </fieldset>
       </fieldset>
       <div className="flex flex-wrap justify-end gap-3">
-        <button type="button" className={secondary} disabled={busy} onClick={()=>{setCreating(false);setForm(blank);}}>Cancel</button>
-        <button disabled={busy} className="setup-primary">Create user</button>
+        <button type="button" className={secondary} disabled={busy} onClick={()=>{setCreating(false);setEditingId("");setForm(blank);}}>Cancel</button>
+        <button disabled={busy} className="setup-primary">{editingId ? "Save user" : "Create user"}</button>
       </div>
     </form>}
     <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
@@ -102,30 +128,30 @@ export default function StaffAccounts() {
       </select>
     </div>
     <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[680px] text-left text-sm">
-      <thead className="bg-slate-50"><tr>{["User","Role","Profile","Status","Actions"].map(label=><th key={label} scope="col" className="p-3">{label}</th>)}</tr></thead>
+      <thead className="bg-slate-50"><tr>{["User","Role","Profile","Permission Sets","Status","Actions"].map(label=><th key={label} scope="col" className="p-3">{label}</th>)}</tr></thead>
       <tbody>{visible.map(user=><tr key={user.id} className="border-t align-top">
         <td className="p-3"><div className="font-medium">{user.name}</div><div className="break-all text-slate-500">{user.email}</div></td>
         <td className="p-3">{user.role}</td>
-        <td className="p-3">{profiles.find(profile=>profile.id===user.profileId)?.name ?? "Default role profile"}</td>
+        <td className="p-3">{profiles.find(profile=>profile.id===user.profileId)?.name ?? user.role[0] + user.role.slice(1).toLowerCase() + " (Standard)"}</td>
+        <td className="p-3">{permissionSets.filter(set => user.permissionSetIds.includes(set.id)).map(set => set.name).join(", ") || "—"}</td>
         <td className="p-3">{user.active ? "Active" : "Inactive"}{!user.provisioned && <div className="text-slate-500">Needs password</div>}</td>
         <td className="p-3">{roles.includes(user.role) && <div className="flex flex-wrap gap-3 text-indigo-700">
-          <button type="button" disabled={busy} onClick={()=>{setCreating(false);setEditing({id:user.id,action:"profile",value:user.profileId??""});}}>Change profile</button>
-          <button type="button" disabled={busy} onClick={()=>{setCreating(false);setEditing({id:user.id,action:"reset",value:""});}}>{user.provisioned?"Reset password":"Set password"}</button>
+          <button type="button" disabled={busy} onClick={()=>{
+            setEditing(undefined);setEditingId(user.id);setCreating(true);
+            setForm({ name:user.name,email:user.email,role:user.role,profileId:user.profileId??"",password:"",permissionSetIds:user.permissionSetIds });
+          }}>Edit</button>
+          <button type="button" disabled={busy} onClick={()=>{setCreating(false);setEditing({id:user.id,value:""});}}>{user.provisioned?"Reset password":"Set password"}</button>
           <button type="button" disabled={busy} onClick={()=>{if(confirm(user.active?"Deactivate this user?":"Activate this user?"))void save({id:user.id,action:user.active?"disable":"enable"});}}>{user.active?"Deactivate":"Activate"}</button>
         </div>}</td>
       </tr>)}</tbody>
     </table>{!visible.length&&<p role="status" className="p-4 text-slate-500">{loaded?"No matching users.":"Loading users…"}</p>}</div>
     {editing && <form className="space-y-3 rounded-lg border p-4" onSubmit={event=>{
       event.preventDefault();
-      void save({ id:editing.id, action:editing.action, [editing.action==="profile"?"profileId":"password"]:editing.value });
+      void save({ id:editing.id, action:"reset", password:editing.value });
     }}>
-      <h4 className="font-semibold">{editing.action==="profile"?"Change profile":"Set password"} · {staff.find(user=>user.id===editing.id)?.name}</h4>
-      {editing.action==="profile"
-        ? <label>Profile<select disabled={busy} className={field} value={editing.value} onChange={event=>setEditing({...editing,value:event.target.value})}>
-          {profileOptions(staff.find(user=>user.id===editing.id)?.role??"")}
-        </select></label>
-        : <label>New password<input disabled={busy} required type="password" minLength={12} maxLength={256} autoComplete="new-password" className={field}
-          value={editing.value} onChange={event=>setEditing({...editing,value:event.target.value})}/></label>}
+      <h4 className="font-semibold">Set password · {staff.find(user=>user.id===editing.id)?.name}</h4>
+      <label>New password<input disabled={busy} required type="password" minLength={12} maxLength={256} autoComplete="new-password" className={field}
+        value={editing.value} onChange={event=>setEditing({...editing,value:event.target.value})}/></label>
       <div className="flex justify-end gap-3"><button type="button" className={secondary} disabled={busy} onClick={()=>setEditing(undefined)}>Cancel</button>
         <button className="setup-primary" disabled={busy}>Save</button></div>
     </form>}

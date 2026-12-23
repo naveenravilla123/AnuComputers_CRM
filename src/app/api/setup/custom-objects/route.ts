@@ -78,7 +78,7 @@ export async function POST(request: NextRequest) {
     const object = input.object;
     const name = typeof input.name === "string" ? input.name.trim() : "";
     const definitionKey = definitionPrefix + object;
-    const actorId = process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase() || null;
+    const actorId = process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase() || "Administrator";
 
     const write = () => prisma.$transaction(async tx => {
       const definition = await tx.businessSetting.findUnique({ where: { key: definitionKey } });

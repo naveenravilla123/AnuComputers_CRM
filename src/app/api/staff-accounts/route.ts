@@ -1,11 +1,167 @@
-import {NextRequest,NextResponse} from "next/server";
-import {prisma} from "@/lib/prisma";
-import {validSession} from "@/lib/session";
-import {hashStaffPassword} from "@/lib/staff-password";
-export const runtime="nodejs";
-export const dynamic="force-dynamic";
-const roles=["SALES","TECHNICIAN","INVENTORY","FINANCE"];
-const fail=(error:string,status=400)=>NextResponse.json({error},{status});
-export async function GET(r:NextRequest){if(!await validSession(r.cookies.get("anu_session")?.value))return fail("Unauthorized",401);try{const [staff,credentials,settings]=await Promise.all([prisma.staff.findMany({select:{id:true,name:true,email:true,role:true,active:true}}),prisma.businessSetting.findMany({where:{key:{startsWith:"auth.staff."}},select:{key:true}}),prisma.businessSetting.findMany({where:{OR:[{key:{startsWith:"setup.customProfile."}},{key:{startsWith:"setup.staffProfile."}}]}})]);const ids=new Set(credentials.map(c=>c.key.slice(11)));return NextResponse.json({staff:staff.map(s=>({...s,provisioned:ids.has(s.id),profileId:settings.find(row=>row.key==="setup.staffProfile."+s.id)?.value??null})),
-profiles:settings.filter(row=>row.key.startsWith("setup.customProfile.")).map(row=>{const {name,role}=row.value as {name:string;role:string};return {id:row.key.slice("setup.customProfile.".length),name,role}})},{headers:{"Cache-Control":"no-store"}})}catch{return fail("Database unavailable",503)}}
-export async function POST(r:NextRequest){if(!await validSession(r.cookies.get("anu_session")?.value))return fail("Unauthorized",401);if(r.headers.get("origin")!==r.nextUrl.origin)return fail("Invalid request origin",403);try{const x=await r.json();const action=String(x.action);if(!["create","reset","disable","enable","profile"].includes(action))return fail("Invalid action");const credential=["create","reset"].includes(action)?await hashStaffPassword(String(x.password||"")):null;const result=await prisma.$transaction(async tx=>{let staff;if(action==="create"){const name=String(x.name||"").trim(),email=String(x.email||"").trim().toLowerCase(),role=String(x.role);if(!name||name.length>150||email.length>254||!/^\S+@\S+\.\S+$/.test(email)||!roles.includes(role))throw new Error("Invalid staff details");if(email===process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase())throw new Error("Reserved administrator email");const b=await tx.business.upsert({where:{slug:"anu-computers"},create:{slug:"anu-computers",name:"Anu Computers"},update:{}});staff=await tx.staff.create({data:{name,email,role,businessId:b.id,active:true}})}else{staff=await tx.staff.findFirstOrThrow({where:{id:String(x.id),role:{in:roles}}});if(action==="disable"&&await tx.jobCard.count({where:{technicianId:staff.id,status:{notIn:["DELIVERED","CANCELLED"]}}}))throw new Error("Reassign open jobs first");if(action==="disable"||action==="enable")staff=await tx.staff.update({where:{id:staff.id},data:{active:action==="enable"}})}if(action==="create"||action==="profile"){const profileId=x.profileId;const key="setup.staffProfile."+staff.id;if(profileId==null||profileId===""){if(action==="profile")await tx.businessSetting.deleteMany({where:{key}})}else{if(typeof profileId!=="string"||!/^[a-z][a-z0-9-]{0,39}$/.test(profileId))throw Error("Invalid profile assignment");const row=await tx.businessSetting.findUnique({where:{key:"setup.customProfile."+profileId}});if((row?.value as {role?:string}|undefined)?.role!==staff.role)throw Error("Profile must match the user role");await tx.businessSetting.upsert({where:{key},create:{key,value:profileId},update:{value:profileId}})}}if(credential){const key="auth.staff."+staff.id;await tx.businessSetting.upsert({where:{key},create:{key,value:credential},update:{value:credential}})}await tx.auditLog.create({data:{action:"STAFF_"+action.toUpperCase(),entity:"Staff",entityId:staff.id,after:{active:staff.active,role:staff.role,...(["create","profile"].includes(action)?{profileId:x.profileId||null}:{})}}});return {id:staff.id}},{isolationLevel:"Serializable"});return NextResponse.json(result)}catch(e){return fail(e instanceof Error&&["Invalid staff details","Invalid profile assignment","Profile must match the user role","Reserved administrator email","Reassign open jobs first","Password must be at least 12 characters and at most 256 bytes"].includes(e.message)?e.message:"Staff operation failed; check duplicate email or records",409)}}
+import { adminAuditNameKey } from "@/lib/record-audit-details";
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { validSession } from "@/lib/session";
+import { hashStaffPassword } from "@/lib/staff-password";
+import { staffAttemptKey } from "@/lib/staff-signin-attempt";
+import { staffRoles } from "@/lib/permissions";
+import { auditedSalesWrite, recordAuditActor } from "@/lib/sales-audit";
+import { isStaffWorkspaceRequest } from "@/lib/staff-request-context";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+const headers = { "Cache-Control": "private, no-store" };
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status, headers });
+const profilePrefix = "setup.customProfile.";
+const assignmentPrefix = "setup.staffProfile.";
+const permissionPrefix = "setup.permissionSet.";
+const adminAccess = { kind: "admin", user: null } as const;
+const signedIn = (request: NextRequest) => !isStaffWorkspaceRequest(request) &&
+  validSession(request.cookies.get("anu_session")?.value);
+
+type PermissionSet = { name: string; permissions: string[]; staffIds: string[] };
+const includesStaff = (set: PermissionSet, id: string) => Array.isArray(set.staffIds) && set.staffIds.includes(id);
+
+export async function GET(request: NextRequest) {
+  if (!await signedIn(request)) return fail("Unauthorized", 401);
+  try {
+    const [staff, credentials, settings] = await Promise.all([
+      prisma.staff.findMany({ orderBy: [{ name: "asc" }, { id: "asc" }], select: {
+        id: true, name: true, email: true, role: true, active: true,
+      } }),
+      prisma.businessSetting.findMany({ where: { key: { startsWith: "auth.staff." } }, select: { key: true } }),
+      prisma.businessSetting.findMany({ where: { OR: [profilePrefix, assignmentPrefix, permissionPrefix]
+        .map(prefix => ({ key: { startsWith: prefix } })).concat({ key: { startsWith: adminAuditNameKey } }) } }),
+    ]);
+    const ids = new Set(credentials.map(row => row.key.slice("auth.staff.".length)));
+    const profiles = settings.filter(row => row.key.startsWith(profilePrefix)).map(row => ({
+      id: row.key.slice(profilePrefix.length), ...(row.value as { name: string; role: string }),
+    }));
+    const sets = settings.filter(row => row.key.startsWith(permissionPrefix));
+    return NextResponse.json({
+      staff: staff.map(user => ({
+        ...user, provisioned: ids.has(user.id),
+        profileId: settings.find(row => row.key === assignmentPrefix + user.id)?.value ?? null,
+        permissionSetIds: sets.filter(row => includesStaff(row.value as PermissionSet, user.id))
+          .map(row => row.key.slice(permissionPrefix.length)),
+      })),
+      profiles,
+      adminAuditName: settings.find(row => row.key === adminAuditNameKey)?.value ?? process.env.CRM_ADMIN_NAME ?? "",
+      permissionSets: sets.map(row => ({ id: row.key.slice(permissionPrefix.length), name: (row.value as PermissionSet).name })),
+    }, { headers });
+  } catch {
+    return fail("Unable to load users", 503);
+  }
+}
+
+function userDetails(input: Record<string, unknown>) {
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!name || name.length > 150 || email.length > 254 || !/^\S+@\S+\.\S+$/.test(email)) throw Error("Invalid user details");
+  if (email === process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase()) throw Error("Reserved administrator email");
+  return { name, email };
+}
+
+export async function POST(request: NextRequest) {
+  if (!await signedIn(request)) return fail("Unauthorized", 401);
+  if (request.headers.get("origin") !== request.nextUrl.origin) return fail("Invalid request origin", 403);
+  try {
+    const input = await request.json();
+    const action = input.action;
+    if (action === "adminDisplayName") {
+      const name = typeof input.name === "string" ? input.name.trim() : "";
+      if (!name || name.length > 150) return fail("Enter an administrator name of 1–150 characters");
+      await prisma.$transaction(async tx => {
+        await tx.businessSetting.upsert({
+          where: { key: adminAuditNameKey }, create: { key: adminAuditNameKey, value: name }, update: { value: name },
+        });
+        await tx.auditLog.create({ data: { action: "ADMIN_DISPLAY_NAME_UPDATED", entity: "CRMSetup",
+          entityId: adminAuditNameKey, actorId: recordAuditActor(adminAccess), after: { name } } });
+      });
+      return NextResponse.json({ ok: true }, { headers });
+    }
+    if (!["create", "edit", "reset", "disable", "enable", "profile", "permissionSets"].includes(action)) return fail("Invalid action");
+    const credentials = ["create", "reset"].includes(action)
+      ? await hashStaffPassword(typeof input.password === "string" ? input.password : "") : null;
+    const result = await auditedSalesWrite(adminAccess, async tx => {
+      let user;
+      let emailChanged = false;
+      if (action === "create") {
+        const role = staffRoles.find(role => role === input.role);
+        if (!role) throw Error("Invalid user role");
+        const details = userDetails(input);
+        const business = await tx.business.upsert({
+          where: { slug: "anu-computers" }, create: { slug: "anu-computers", name: "Anu Computers" }, update: {},
+        });
+        user = await tx.staff.create({ data: { ...details, role, businessId: business.id } });
+      } else {
+        user = await tx.staff.findFirst({ where: { id: String(input.id), role: { in: [...staffRoles] } } });
+        if (!user) throw Error("User not found");
+        if (action === "disable" && await tx.jobCard.count({
+          where: { technicianId: user.id, status: { notIn: ["DELIVERED", "CANCELLED"] } },
+        })) throw Error("Reassign open jobs first");
+        if (action === "enable" || action === "disable") {
+          user = await tx.staff.update({ where: { id: user.id }, data: { active: action === "enable" } });
+        }
+        if (action === "edit") {
+          const details = userDetails(input);
+          emailChanged = details.email !== user.email;
+          user = await tx.staff.update({ where: { id: user.id }, data: details });
+        }
+      }
+
+      if (action === "create" || action === "profile" || action === "edit" && input.profileId !== undefined) {
+        const key = assignmentPrefix + user.id;
+        const profileId = input.profileId;
+        if (profileId == null || profileId === "") await tx.businessSetting.deleteMany({ where: { key } });
+        else {
+          if (typeof profileId !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(profileId)) throw Error("Invalid profile assignment");
+          const profile = await tx.businessSetting.findUnique({ where: { key: profilePrefix + profileId } });
+          if ((profile?.value as { role?: string } | undefined)?.role !== user.role) throw Error("Profile must match the user role");
+          await tx.businessSetting.upsert({ where: { key }, create: { key, value: profileId }, update: { value: profileId } });
+        }
+      }
+
+      if (action === "permissionSets" || (action === "create" || action === "edit") && input.permissionSetIds !== undefined) {
+        if (!Array.isArray(input.permissionSetIds) || input.permissionSetIds.some((id: unknown) => typeof id !== "string")) {
+          throw Error("Invalid permission set assignment");
+        }
+        const keys = new Set<string>(input.permissionSetIds.map((id: string) => permissionPrefix + id));
+        const sets = await tx.businessSetting.findMany({ where: { key: { startsWith: permissionPrefix } } });
+        if ([...keys].some(key => !sets.some(row => row.key === key))) throw Error("Invalid permission set assignment");
+        for (const row of sets) {
+          const set = row.value as PermissionSet;
+          const assigned = keys.has(row.key);
+          if (assigned === includesStaff(set, user.id)) continue;
+          const staffIds = (set.staffIds ?? []).filter(id => id !== user.id);
+          if (assigned) staffIds.push(user.id);
+          await tx.businessSetting.update({ where: { key: row.key }, data: { value: { ...set, staffIds } } });
+        }
+      }
+
+      if (credentials) {
+        const key = "auth.staff." + user.id;
+        await tx.businessSetting.upsert({ where: { key }, create: { key, value: credentials }, update: { value: credentials } });
+        await tx.businessSetting.deleteMany({ where: { key: staffAttemptKey(user.email) } });
+      }
+      if (action === "reset" || action === "disable" || emailChanged) {
+        await tx.businessSetting.deleteMany({ where: { key: { startsWith: "auth.session." }, value: { path: ["id"], equals: user.id } } });
+      }
+      await tx.auditLog.create({ data: {
+        action: "STAFF_" + action.toUpperCase(), entity: "Staff", entityId: user.id, actorId: recordAuditActor(adminAccess),
+        after: { active: user.active, role: user.role,
+          ...(input.profileId !== undefined && { profileId: input.profileId || null }),
+          ...(input.permissionSetIds !== undefined && { permissionSetIds: input.permissionSetIds }),
+        },
+      } });
+      return { id: user.id };
+    }, { isolationLevel: "Serializable" });
+    return NextResponse.json(result, { headers });
+  } catch (error) {
+    const known = ["Invalid user details", "Invalid user role", "User not found", "Invalid profile assignment",
+      "Profile must match the user role", "Invalid permission set assignment", "Reserved administrator email",
+      "Reassign open jobs first", "Password must be at least 12 characters and at most 256 bytes"];
+    return fail(error instanceof Error && known.includes(error.message) ? error.message :
+      "Unable to save user. Check for a duplicate email or retry.", 409);
+  }
+}

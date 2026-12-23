@@ -7,7 +7,7 @@ import AccessEditor from "./access-editor";
 type Access = { name: string; role: string; permissions: string[]; fieldPermissions: string[] };
 type Profile = { id: string; value: Access };
 type Data = { profiles: Profile[]; roleProfiles: Profile[]; catalog: string[]; fieldCatalog: SecurityFieldCatalog };
-type Draft = Access & { id: string; mode: "custom" | "role" | "clone" | "admin" };
+type Draft = Access & { id: string; mode: "custom" | "role" | "clone" | "new" | "admin" };
 
 const field = "mt-1 block w-full rounded-lg border p-2";
 const secondary = "rounded-lg border px-3 py-2 text-indigo-700";
@@ -42,7 +42,7 @@ export default function CustomProfiles() {
     try {
       const response = await fetch("/api/setup/custom-profiles", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, action: draft.mode === "role" ? "role" : "save", create: draft.mode === "clone" }),
+        body: JSON.stringify({ ...draft, action: draft.mode === "role" ? "role" : "save", create: draft.mode === "clone" || draft.mode === "new" }),
       });
       if (!response.ok) throw Error((await response.json()).error);
       setDraft(undefined);
@@ -70,9 +70,9 @@ export default function CustomProfiles() {
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {notice && <p role="status" className="text-green-700">{notice}</p>}
     {draft ? <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <h3 className="text-lg font-semibold">{draft.mode === "clone" ? "Clone profile" : draft.name}</h3>
+      <h3 className="text-lg font-semibold">{draft.mode === "clone" ? "Clone profile" : draft.mode === "new" ? "New custom profile" : draft.name}</h3>
       {draft.mode === "admin" && <p className="text-sm text-slate-600">The built-in administrator can access all records and CRM Setup. Clones can be assigned to staff with selected record permissions.</p>}
-      {(draft.mode === "clone" || draft.mode === "custom") && <div className="grid gap-3 sm:grid-cols-2">
+      {(draft.mode === "clone" || draft.mode === "new" || draft.mode === "custom") && <div className="grid gap-3 sm:grid-cols-2">
         <label>Profile name<input required maxLength={100} className={field} value={draft.name}
           onChange={event=>setDraft({ ...draft, name: event.target.value })}/></label>
         <label>Profile key<input required pattern="[a-z][a-z0-9\\-]{0,39}" readOnly={draft.mode === "custom"} className={field}
@@ -92,7 +92,13 @@ export default function CustomProfiles() {
           : <button className="setup-primary" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>}
       </div>
     </form> : <>
-      <h3 className="text-lg font-semibold">Profiles</h3>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-lg font-semibold">Profiles</h3>
+        <button type="button" className="setup-primary" onClick={() => {
+          setError("");
+          setDraft({ id: "", name: "", role: data.roleProfiles[0]?.id ?? "", permissions: [], fieldPermissions: [], mode: "new" });
+        }}>New custom profile</button>
+      </div>
       <input aria-label="Search profiles" placeholder="Search profiles" className={field} value={query} onChange={event=>setQuery(event.target.value)}/>
       <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[480px] text-left text-sm">
         <thead className="bg-slate-50"><tr>{["Profile", "Type", "Role", "Actions"].map(label=><th key={label} scope="col" className="p-3">{label}</th>)}</tr></thead>

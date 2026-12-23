@@ -283,7 +283,7 @@ test("consolidated navigation preserves payment records and the enquiry sales re
 
 test("audit display resolves historical email and staff identifiers without displaying either", async () => {
   const lookups = [];
-  const db = { staff: { findMany: async ({ where }) => {
+  const db = { businessSetting: { findUnique: async () => null }, staff: { findMany: async ({ where }) => {
     lookups.push(where);
     return [{ id: "member", email: "member@example.invalid", name: "Team Member" }];
   } } };
@@ -324,4 +324,21 @@ test("custom record name validates numbering formats and keeps the API field as 
   const primary = customLayouts.customLayoutFields({ name: "Contract", recordName: config }).find(field => field.key === "name");
   assert.equal(primary.label, "Contract Number");
   assert.equal(names.parseRecordName(undefined).type, "TEXT");
+});
+
+test("audit names use user identity and do not infer staff from a legacy profile", async () => {
+  const staffId = "c123456789012345678901234";
+  const db = {
+    businessSetting: { findUnique: async ({ where }) => {
+      assert.equal(where.key, "setup.adminAuditName");
+      return { value: "Naveen Ravilla" };
+    } },
+    staff: { findMany: async ({ where }) => {
+      assert.deepEqual(where.OR, [{ id: { in: [staffId] } }]);
+      return [{ id: staffId, name: "Named User", email: "named@example.invalid" }];
+    } },
+  };
+  assert.deepEqual(await auditDetails.resolveRecordAudit(db, {
+    owner: staffId, createdBy: "Administrator", lastModifiedBy: "profile.SALES",
+  }), { owner: "Named User", createdBy: "Naveen Ravilla", lastModifiedBy: "Unknown user" });
 });

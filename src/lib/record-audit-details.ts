@@ -1,5 +1,8 @@
 import type { Prisma } from "@prisma/client";
 
+export const adminAuditNameKey = "setup.adminAuditName";
+
+const legacyProfiles = new Set(["admin", "system administrator", "sales", "technician", "inventory", "finance"]);
 const actorFields = ["createdBy", "lastModifiedBy", "owner"] as const;
 
 export async function resolveRecordAudits(
@@ -14,9 +17,14 @@ export async function resolveRecordAudits(
     const value = record?.[field];
     return typeof value === "string" ? [value] : [];
   })));
-  const staffIds = [...actors].filter(actor => actor.startsWith("staff:")).map(actor => actor.slice(6));
+  const staffIds = [...actors].flatMap(actor => actor.startsWith("staff:") ? [actor.slice(6)] :
+    /^(?:c[a-z0-9]{24,31}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(actor) ? [actor] : []);
   const emails = [...actors].filter(actor => actor.includes("@"));
   const adminEmail = process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase();
+  const isAdmin = (actor: string) => actor === "administrator" || actor === "system administrator" || actor === adminEmail;
+  const storedAdminName = [...actors].some(actor => isAdmin(actor.toLowerCase()))
+    ? (await db.businessSetting.findUnique({ where: { key: adminAuditNameKey } }))?.value : undefined;
+  const adminName = typeof storedAdminName === "string" && storedAdminName.trim() ? storedAdminName.trim() : process.env.CRM_ADMIN_NAME?.trim();
   const users = staffIds.length || emails.length ? await db.staff.findMany({
     where: { OR: [
       ...(staffIds.length ? [{ id: { in: staffIds } }] : []),
@@ -25,7 +33,7 @@ export async function resolveRecordAudits(
     select: { id: true, email: true, name: true },
   }) : [];
   const names = new Map(users.flatMap(user => [
-    ["staff:" + user.id, user.name.trim()], [user.email.toLowerCase(), user.name.trim()],
+    ["staff:" + user.id, user.name.trim()], [user.id, user.name.trim()], [user.email.toLowerCase(), user.name.trim()],
   ]));
   for (const record of records) {
     if (!record) continue;
@@ -33,10 +41,11 @@ export async function resolveRecordAudits(
       const value = record[field];
       if (typeof value !== "string") continue;
       const actor = value.toLowerCase();
-      if (actor === "administrator" || adminEmail && actor === adminEmail) {
-        record[field] = process.env.CRM_ADMIN_NAME?.trim() || names.get(actor) || "Administrator";
-      } else if (value.startsWith("staff:") || value.includes("@")) {
-        record[field] = names.get(value.startsWith("staff:") ? value : actor) || "Unknown user";
+      if (isAdmin(actor)) {
+        record[field] = adminName || names.get(actor) || "Administrator";
+      } else if (names.has(value) || value.startsWith("staff:") || value.includes("@") || staffIds.includes(value) ||
+        legacyProfiles.has(actor) || actor.startsWith("profile.") || actor.startsWith("custom.")) {
+        record[field] = names.get(value) || names.get(actor) || "Unknown user";
       }
     }
   }

@@ -1,3 +1,4 @@
+import { auditedSalesWrite } from "@/lib/sales-audit";
 import {NextRequest,NextResponse} from "next/server";
 import {Prisma} from "@prisma/client";
 import {gstDetails,financialYear} from "@/lib/gst";
@@ -37,7 +38,7 @@ export async function POST(r:NextRequest){
    }else if(!canReadStaffFields(staff,[["SalesOrder","status"],["SalesOrder","total"],["SalesOrder","customerId"]]))return fail("Forbidden",403);
   }
   if(staff&&hasPayment)assertStaffFieldEdits(staff,"Payment",["invoiceId","amount","method","reference"]);
-  const result=await prisma.$transaction(async tx=>{
+  const result=await auditedSalesWrite(auth.access,async tx=>{
 async function pay(invoiceId:string,amount:Prisma.Decimal,method:string,reference?:string){if(!methods.includes(method)||amount.lte(0))throw new Error("Invalid payment");const invoice=await tx.invoice.findUniqueOrThrow({where:{id:invoiceId},include:{payments:true}});const paid=invoice.payments.reduce((n,p)=>n.add(p.amount),new Prisma.Decimal(0)).add(amount);if(paid.gt(invoice.total))throw new Error("Payment exceeds balance");const payment=await tx.payment.create({data:{invoiceId,amount,method,reference}});await saveNewCustomValues(tx,"Payment",payment.id,x.paymentCustomValues,staff);await validateRecord(tx,"Payment",payment);return validateRecord(tx,"Invoice",await tx.invoice.update({where:{id:invoiceId},data:{status:paid.eq(invoice.total)?"PAID":"PARTIAL"}}))}
 if(x.action==="payment")return pay(String(x.id),decimal(x.amount),String(x.method),String(x.reference||""));
 let order:{id:string;customerId:string;total:Prisma.Decimal};

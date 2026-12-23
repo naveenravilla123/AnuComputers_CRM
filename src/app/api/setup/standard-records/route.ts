@@ -3,12 +3,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validSession } from "@/lib/session";
 import { resolveRecordAudit } from "@/lib/record-audit-details";
-import { auditPrefix, enableRecordAudit, isStandardObject, standardRecords } from "@/lib/standard-records";
+import { auditPrefix, isStandardObject, standardRecords } from "@/lib/standard-records";
 
 export const dynamic = "force-dynamic";
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
 const signedIn = (request: NextRequest) => validSession(request.cookies.get("anu_session")?.value);
-const trackingKey = "setup.standardRecordAudit.v3";
+import { ensureStandardAudit, standardAuditKey } from "@/lib/standard-audit-installation";
 
 export async function GET(request: NextRequest) {
   if (!await signedIn(request)) return fail("Unauthorized", 401);
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
   try {
     const [{ rows, hasMore }, tracking] = await Promise.all([
       standardRecords(prisma, entity, id, query, offset),
-      prisma.businessSetting.findUnique({ where: { key: trackingKey } }),
+      prisma.businessSetting.findUnique({ where: { key: standardAuditKey } }),
     ]);
     if (id && !rows.length) return fail("Record not found", 404);
     const audit = id ? await prisma.businessSetting.findUnique({
@@ -45,14 +45,7 @@ export async function POST(request: NextRequest) {
   try {
     const input = await request.json();
     if (input.action !== "enableAudit") return fail("Unknown action", 400);
-    await prisma.$transaction(async tx => {
-      // Serialize concurrent enable requests across application instances.
-      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(8203191)) AS held`;
-      if (await tx.businessSetting.findUnique({ where: { key: trackingKey } })) return;
-      await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '3s'");
-      await enableRecordAudit(tx);
-      await tx.businessSetting.create({ data: { key: trackingKey, value: true } });
-    }, { timeout: 15000 });
+    await ensureStandardAudit();
     return NextResponse.json({ ok: true });
   } catch {
     return fail("Unable to enable audit tracking. Check database permissions and retry.", 503);

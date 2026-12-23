@@ -1,3 +1,4 @@
+import { auditedSalesWrite } from "@/lib/sales-audit";
 import {NextRequest,NextResponse} from "next/server";
 import {prisma} from "@/lib/prisma";
 import {authorizeAll} from "@/lib/request-access";
@@ -17,7 +18,7 @@ export async function POST(r:NextRequest){
   const x=await r.json();
   const recipient=String(x.recipient||"").replace(/[\s+-]/g,""),template=String(x.template||"").trim();
   if(x.action!=="queue"||!/^\d{10,15}$/.test(recipient)||!template||template.length>100||x.consent!==true)return fail("Recipient, template and confirmed consent required");
-  const result=await prisma.communication.create({data:{channel:"WHATSAPP",recipient,template,status:"QUEUED"}});
+  const result=await auditedSalesWrite(auth.access, tx => tx.communication.create({data:{channel:"WHATSAPP",recipient,template,status:"QUEUED"}}));
   return NextResponse.json(staff?filterStaffRecord(staff,"Communication",result):result,{status:201});
  }catch{return fail("Queue operation failed",409)}
 }
