@@ -1,9 +1,11 @@
+import type { Prisma } from "@prisma/client";
 import {lookupTargetExists, lookupRecordExists} from "@/lib/lookup-targets";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveRecordAudits } from "@/lib/record-audit-details";
 import { effectiveLayout } from "@/lib/effective-layout";
 import { defaultCustomLayout, type CustomLayoutDefinition } from "@/lib/custom-object-layout";
+import { validateRules } from "@/lib/metadata-runtime";
 import { validSession } from "@/lib/session";
 
 import { customObjectStandardFields, customRecordAudit, parseObjectFields, validateObjectValues,
@@ -21,12 +23,14 @@ export async function GET(request: NextRequest) {
   try {
     const object = request.nextUrl.searchParams.get("object");
     if (object !== null && !validKey(object)) return fail("Invalid object key", 400);
+    const id = request.nextUrl.searchParams.get("id");
+    if (id !== null && (!object || !/^[a-f0-9-]{36}$/.test(id))) return fail("Invalid record ID", 400);
     const parentId = request.nextUrl.searchParams.get("parentId");
     if (parentId && (!object || !/^[a-f0-9-]{36}$/.test(parentId))) return fail("Invalid record ID", 400);
     const [definitions, records] = await Promise.all([
       prisma.businessSetting.findMany({ where: { key: { startsWith: definitionPrefix } }, orderBy: { key: "asc" } }),
       object ? prisma.businessSetting.findMany({
-        where: { key: { startsWith: recordPrefix + object + "." } },
+        where: { key: id ? recordPrefix + object + "." + id : { startsWith: recordPrefix + object + "." } },
         orderBy: { key: "asc" }, take: 200,
       }) : [],
     ]);
@@ -115,6 +119,9 @@ export async function POST(request: NextRequest) {
             { key: { startsWith: "setup.namedLayout.custom:" + object + "." } },
             { key: "setup.layout.custom:" + object },
             { key: "setup.layoutAssignment.ADMIN.custom:" + object },
+            { key: "setup.recordPage.ADMIN.custom:" + object },
+            { key: "setup.recordPage.default.custom:" + object },
+            { key: "setup.validation.custom:" + object },
           ] } });
           await tx.businessSetting.delete({ where: { key: definitionKey } });
           await audit("CUSTOM_OBJECT_DELETED");
@@ -151,6 +158,12 @@ export async function POST(request: NextRequest) {
             }
           }
         } else {
+          const validationKey = "setup.validation.custom:" + object;
+          const rules = await tx.businessSetting.findUnique({ where: { key: validationKey } });
+          if (Array.isArray(rules?.value)) await tx.businessSetting.update({
+            where: { key: validationKey },
+            data: { value: rules.value.filter(rule => !(rule && typeof rule === "object" && !Array.isArray(rule) && rule.field === key)) as Prisma.InputJsonArray },
+          });
           await tx.$executeRaw`
             UPDATE "BusinessSetting"
             SET value = jsonb_set(value, '{values}', (value->'values') - ${key}::text)
@@ -188,6 +201,8 @@ export async function POST(request: NextRequest) {
       if (lookupId !== null && (typeof lookupId !== "string" || !target || !await tx.businessSetting.findUnique({
         where: { key: recordPrefix + target + "." + lookupId },
       }))) throw Error("Lookup record not found");
+      const rules = await tx.businessSetting.findUnique({ where: { key: "setup.validation.custom:" + object } });
+      validateRules(rules?.value, { ...values, name, lookupId });
       const prior = previous?.value as { createdBy?: string | null; createdAt?: string; owner?: string | null } | undefined;
       const timestamp = new Date().toISOString();
       const value = {
@@ -207,6 +222,6 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const messages = ["Custom API name must end in __c", "Object key already exists", "Unknown lookup object", "Unknown custom object or action",
       "Select a valid lookup object", "Invalid record ID", "Record not found", "Lookup record not found", "Invalid field definition", "Invalid field values", "Field API name is reserved", "Unsupported field type", "An object can have up to 30 custom fields", "Picklist requires 1–100 options of up to 255 characters", "Another custom object has a lookup to this object", "Confirm the object API name to delete its records", "Custom field not found", "Field API name already exists", "Existing records contain missing or incompatible values for this field"];
-    return fail(error instanceof Error && (messages.includes(error.message) || /^(Invalid value:|Unknown field:)| is required$/.test(error.message)) ? error.message : "Unable to save custom object data", 409);
+    return fail(error instanceof Error && (messages.includes(error.message) || /^(Invalid value:|Unknown field:|Validation:)| is required$/.test(error.message)) ? error.message : "Unable to save custom object data", 409);
   }
 }

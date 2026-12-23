@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { defaultRecordTabs, recordPageObjects, recordRelationships, type RecordTab } from "@/lib/record-pages";
-import { fieldLabel, setupRoles } from "@/lib/setup-metadata";
+import { type RecordTab } from "@/lib/record-pages";
+import { setupRoles } from "@/lib/setup-metadata";
 
-type Settings = { profiles: { id: string; name: string; role: string }[]; configurations: Record<string, RecordTab[]> };
+type Settings = { objects: { key: string; label: string; defaults: RecordTab[]; relations: { key: string; label: string }[] }[]; profiles: { id: string; name: string; role: string }[]; configurations: Record<string, RecordTab[]> };
 
 export default function RecordPageSetup() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -16,9 +16,13 @@ export default function RecordPageSetup() {
   const key = profile + "." + entity;
   const role = settings?.profiles.find(item => item.id === profile)?.role;
   const inherited = role ? settings?.configurations[role + "." + entity] : undefined;
-  const tabs = draft ?? settings?.configurations[key] ?? inherited ??
-    settings?.configurations["default." + entity] ?? defaultRecordTabs(entity);
-  const relations = recordRelationships(entity);
+  const page = settings?.objects.find(object => object.key === entity);
+  const custom = entity.startsWith("custom:");
+  const configured = draft ?? settings?.configurations[key] ?? inherited ??
+    settings?.configurations["default." + entity] ?? page?.defaults ?? [];
+  const relations = page?.relations ?? [];
+  const tabs = draft ?? configured.map(tab => ({ ...tab, lists: tab.lists.filter(key => relations.some(list => list.key === key)) }))
+    .filter(tab => tab.lists.length);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,14 +66,15 @@ export default function RecordPageSetup() {
     <fieldset disabled={!settings || busy} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">Object<select className="mt-1 block w-full rounded border p-2" value={entity}
-          onChange={event => { setEntity(event.target.value); setDraft(null); setMessage(""); }}>
-          {recordPageObjects.map(object => <option key={object} value={object}>{fieldLabel(object)}</option>)}
+          onChange={event => { setEntity(event.target.value); setProfile("default"); setDraft(null); setMessage(""); }}>
+          {settings?.objects.map(object => <option key={object.key} value={object.key}>{object.label}</option>)}
         </select></label>
         <label className="text-sm">Profile<select className="mt-1 block w-full rounded border p-2" value={profile}
           onChange={event => { setProfile(event.target.value); setDraft(null); setMessage(""); }}>
           <option value="default">Default</option>
-          {setupRoles.map(role => <option key={role}>{role}</option>)}
-          {settings?.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <option value="ADMIN">System Administrator</option>
+          {!custom && setupRoles.map(role => <option key={role}>{role}</option>)}
+          {!custom && settings?.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>
       </div>
       <p className="text-sm text-slate-600">Details uses the assigned Page Layout. Related tabs show only records and fields the viewer can read.</p>

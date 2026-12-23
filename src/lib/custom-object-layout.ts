@@ -6,10 +6,10 @@ export type CustomLayoutDefinition = { name: string; lookup?: string | null; fie
 export function customLayoutFields(definition: CustomLayoutDefinition) {
   return [
     ...customObjectStandardFields.filter(field => field.storage !== "id").map(field => ({
-      key: field.storage, label: field.label, required: field.storage === "name",
+      key: field.storage, label: field.label, kind: field.storage === "name" ? "Standard" : "System", required: field.storage === "name",
     })),
-    ...(definition.lookup ? [{ key: "lookupId", label: "Related record", required: false }] : []),
-    ...(definition.fields ?? []).map(field => ({ key: field.key, label: field.label, required: !!field.required })),
+    ...(definition.lookup ? [{ key: "lookupId", label: "Related record", kind: "Standard", required: false }] : []),
+    ...(definition.fields ?? []).map(field => ({ key: field.key, label: field.label, kind: "Custom", required: !!field.required })),
   ];
 }
 
@@ -24,4 +24,8 @@ export function defaultCustomLayout(definition: CustomLayoutDefinition): Layout 
       { name: "System information", columns: 2, fields: system },
     ],
   };
+}
+
+export function customValidationKeys(definition: CustomLayoutDefinition) {
+  return customLayoutFields(definition).filter(field => field.kind !== "System").map(field => field.key);
 }

@@ -6,8 +6,8 @@ export function validationFieldKeys(entity: string, customKeys: string[]) {
   return [...standard.filter(key => key !== "createdAt"), ...customKeys];
 }
 
-export function parseValidationRules(entity: string, input: unknown, customKeys: string[]): Rule[] {
-  if (!validationEntities.some(object => object === entity) || !Array.isArray(input) || input.length > 30) {
+export function parseValidationRules(entity: string, input: unknown, customKeys: string[], isCustom = false): Rule[] {
+  if ((!isCustom && !validationEntities.some(object => object === entity)) || !Array.isArray(input) || input.length > 30) {
     throw Error("Invalid rules");
   }
 

@@ -7,10 +7,12 @@ import { accessibleJobIds, canAccessServiceRecord } from "@/lib/record-sharing";
 import { resolveRecordAudit } from "@/lib/record-audit-details";
 import { auditPrefix, standardRecords } from "@/lib/standard-records";
 import { effectiveLayout } from "@/lib/effective-layout";
-import { recordPageObjects, recordRelationships, defaultRecordTabs, type RecordPageData, type RecordTab } from "@/lib/record-pages";
+import { recordPageObjects, recordRelationships, defaultRecordTabs, type RecordPageData } from "@/lib/record-pages";
 import { resolveLayout } from "@/lib/record-layout";
 import { fieldLabel, recordSystemFields } from "@/lib/setup-metadata";
 import { getStandardOverrides } from "@/lib/standard-field-overrides";
+
+import { customPageDefinitions, customRecordPage, customRelatedLists, pageCatalog, pageTabs } from "@/lib/custom-record-pages";
 
 export const dynamic = "force-dynamic";
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
@@ -23,13 +25,19 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const entity = params.get("entity") ?? "";
   const id = params.get("id") ?? "";
-  if (!recordPageObjects.includes(entity) || !id || id.length > 128) return fail("Invalid record", 400);
-  const auth = await authorizeRequest(request, entity as PermissionObject, "READ");
+  const isCustom = /^custom:[a-z][a-z0-9_]{0,39}$/.test(entity);
+  if ((!isCustom && !recordPageObjects.includes(entity)) || !id || id.length > 128) return fail("Invalid record", 400);
+  const auth = await authorizeRequest(request, isCustom ? undefined : entity as PermissionObject, "READ");
   if (!auth.allowed) return fail(auth.status === 401 ? "Unauthorized" : "Forbidden", auth.status);
   const staff = auth.access.kind === "staff" ? auth.access.user : null;
+  if (isCustom && staff) return fail("Forbidden", 403);
   const canRead = (object: string, field: string) => !staff || canReadStaffField(staff, object, field);
 
   try {
+    if (isCustom) {
+      const page = await customRecordPage(prisma, entity, id, params);
+      return page ? NextResponse.json(page) : fail("Record not found", 404);
+    }
     if (staff && !await canAccessServiceRecord(prisma, staff, entity, id)) return fail("Record not found", 404);
     const [{ rows }, fields, values, overrides, audit] = await Promise.all([
       standardRecords(prisma, entity, id, "", 0),
@@ -80,12 +88,9 @@ export async function GET(request: NextRequest) {
       })),
     }));
 
-    const prefix = "setup.recordPage.";
-    const profiles = [staff?.profileId, staff?.role, "default"].filter((profile): profile is string => Boolean(profile));
-    const configKeys = profiles.map(profile => prefix + profile + "." + entity);
-    const configs = await prisma.businessSetting.findMany({ where: { key: { in: configKeys } } });
-    const configured = configKeys.map(key => configs.find(row => row.key === key)?.value).find(Array.isArray);
-    const tabs = (configured as RecordTab[] | undefined) ?? defaultRecordTabs(entity);
+    const definitions = staff ? [] : await customPageDefinitions(prisma);
+    const defaults = staff ? defaultRecordTabs(entity) : pageCatalog(definitions).find(item => item.key === entity)?.defaults ?? [];
+    const tabs = await pageTabs(prisma, entity, staff ? [staff.profileId, staff.role] : ["ADMIN"], defaults);
     const relations = recordRelationships(entity);
     const readableLists = await Promise.all(relations.filter(relation => tabs.some(tab => tab.lists.includes(relation.key)))
       .map(async relation => {
@@ -130,6 +135,7 @@ export async function GET(request: NextRequest) {
           columns: columns.map(key => ({ key, label: fieldLabel(key) })), rows: rows.slice(0, 50), hasMore: rows.length > 50,
         };
       }));
+    if (!staff) readableLists.push(...await customRelatedLists(prisma, entity, id, definitions, tabs, params));
     const title = ["name", "number", "issue", "sku"].find(key => canRead(entity, key) && record[key]);
     const result: RecordPageData = {
       title: title ? String(record[title]) : fieldLabel(entity),

@@ -62,6 +62,7 @@ export function defaultRecordTabs(entity: string): RecordTab[] {
 export const recordPageObjects = Object.keys(standardCatalog);
 export type RecordPageData = {
   title: string;
+  objectLabel?: string;
   quoteExpiry?: string;
   sections: { name: string; columns: number; fields: { label: string; value: unknown; lookup?: { entity: string; id: string } }[] }[];
   tabs: { label: string; lists: { key: string; label: string; target: string; columns: { key: string; label: string }[];

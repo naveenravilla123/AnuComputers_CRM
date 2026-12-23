@@ -20,6 +20,83 @@ const recordLayout = load("src/lib/record-layout.ts");
 const fieldAccess = load("src/lib/staff-field-access.ts");
 const auditDetails = load("src/lib/record-audit-details.ts");
 
+const customFields = load("src/lib/custom-object-fields.ts", name => {
+  if (name === "./object-manager-catalog") return load("src/lib/object-manager-catalog.ts");
+  return load("src/lib/custom-validation.ts");
+});
+const customLayouts = load("src/lib/custom-object-layout.ts", () => customFields);
+const layoutRuntime = load("src/lib/effective-layout.ts", () => metadata);
+const customPages = load("src/lib/custom-record-pages.ts", name => ({
+  "./custom-object-layout": customLayouts,
+  "./effective-layout": layoutRuntime,
+  "./record-audit-details": auditDetails,
+  "./record-layout": recordLayout,
+  "./record-pages": catalog,
+  "./setup-metadata": metadata,
+  "./standard-records": { standardRecords: async () => ({ rows: [{ name: "Existing Customer" }] }) },
+})[name]);
+
+test("custom record page uses exact ID, assigned layout, lookup labels, audit fields and configured related tabs", async () => {
+  const amc = { name: "AMC", fields: [
+    { key: "customer__c", label: "Customer", target: "Customer", type: "LOOKUP" },
+    { key: "secret__c", label: "Internal notes", type: "TEXT" },
+  ] };
+  const visit = { name: "Visit", lookup: "amc__c" };
+  const definitions = [
+    { key: "setup.customObject.amc__c", value: amc },
+    { key: "setup.customObject.visit__c", value: visit },
+  ];
+  const layout = { sections: [{ name: "Contract", columns: 1, fields: ["name", "customer__c"] }] };
+  const id = "f".repeat(36);
+  const childKey = "child:visit__c:lookupId";
+  const tab = { label: "Service visits", lists: [childKey] };
+  const settings = new Map([
+    ["custom.record.amc__c." + id, { name: "Annual AMC", owner: "Administrator", values: { customer__c: "customer-01", secret__c: "private" } }],
+    ["setup.layoutAssignment.ADMIN.custom:amc__c", "contracts"],
+    ["setup.namedLayout.custom:amc__c.contracts", layout],
+    ["setup.recordPage.ADMIN.custom:amc__c", [tab]],
+    ["setup.recordPage.default.custom:amc__c", []],
+  ]);
+  const db = { businessSetting: {
+    findUnique: async ({ where }) => settings.has(where.key) ? { value: settings.get(where.key) } : null,
+    findMany: async ({ where, skip, take }) => {
+      if (where.value) {
+        assert.deepEqual(where, { key: { startsWith: "custom.record.visit__c." }, value: { path: ["lookupId"], equals: id } });
+        assert.equal(skip, 50);
+        assert.equal(take, 51);
+        return [{ key: "custom.record.visit__c.visit-51", value: { name: "Visit 51" } }];
+      }
+      if (where.key.startsWith) return definitions;
+      return where.key.in.flatMap(key => settings.has(key) ? [{ key, value: settings.get(key) }] : []);
+    },
+  } };
+  const result = await customPages.customRecordPage(db, "custom:amc__c", id, new URLSearchParams({ list: childKey, offset: "50" }));
+  assert.equal(result.title, "Annual AMC");
+  assert.deepEqual(result.sections[0], { name: "Contract", columns: 1, fields: [
+    { label: "Record Name", value: "Annual AMC" },
+    { label: "Customer", value: "Existing Customer", lookup: { entity: "Customer", id: "customer-01" } },
+  ] });
+  assert.ok(result.sections[1].fields.some(field => field.label === "Owner" && field.value === "Administrator"));
+  assert.deepEqual(result.tabs.map(({ label, lists }) => [label, lists[0].target, lists[0].rows]), [
+    ["Service visits", "custom:visit__c", [{ id: "visit-51", name: "Visit 51" }]],
+  ]);
+  const objects = customPages.pageCatalog([{ ...amc, key: "amc__c" }, { ...visit, key: "visit__c" }]);
+  assert.ok(objects.find(object => object.key === "Customer").relations.some(relation => relation.key === "child:amc__c:customer__c"));
+});
+
+test("generated custom default layouts include newly added fields until the default is edited", async () => {
+  const entity = "custom:amc__c";
+  const stored = customLayouts.defaultCustomLayout({ name: "AMC" });
+  const generated = customLayouts.defaultCustomLayout({
+    name: "AMC", fields: [{ key: "renewal__c", label: "Renewal date", type: "DATE" }],
+  });
+  const rows = [{ key: "setup.namedLayout." + entity + ".default", value: stored }];
+  const db = { businessSetting: { findMany: async () => rows } };
+  assert.deepEqual(await layoutRuntime.effectiveLayout(db, entity, [], undefined, undefined, generated), generated.sections);
+  rows.push({ key: "setup.layout." + entity, value: stored.sections });
+  assert.deepEqual(await layoutRuntime.effectiveLayout(db, entity, [], undefined, undefined, generated), stored.sections);
+});
+
 test("Customer 360 uses assigned sections and returns only authorized related fields", async () => {
   const requests = [];
   const permissions = ["Customer:READ", "SalesOrder:READ", "Quote:READ"];
@@ -56,6 +133,9 @@ test("Customer 360 uses assigned sections and returns only authorized related fi
     "@/lib/standard-records": { auditPrefix: "record.audit.", standardRecords: async () => ({
       rows: [{ id: "customer-1", name: "QA customer", phone: "hidden", createdAt: "2026-11-24T12:00:00Z" }],
     }) },
+    "@/lib/custom-record-pages": {
+      pageTabs: customPages.pageTabs,
+    },
     "@/lib/effective-layout": { effectiveLayout: async (...args) => {
       assert.deepEqual(args.slice(3), ["SALES", "custom.sales"]);
       return [{ name: "Assigned details", columns: 2, fields: ["name", "id", "phone", "private_notes"] }];

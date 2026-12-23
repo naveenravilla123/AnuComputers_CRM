@@ -81,7 +81,7 @@ export default function RecordPage({ record, onClose, onEdit, actions, revision:
     {data && <>
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
         <div>
-          <p className="text-sm text-slate-500">{fieldLabel(current.entity)}</p>
+          <p className="text-sm text-slate-500">{data.objectLabel ?? fieldLabel(current.entity)}</p>
           <h2 className="break-words text-xl font-semibold text-slate-950">{data.title}</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">{actions}
@@ -104,7 +104,7 @@ export default function RecordPage({ record, onClose, onEdit, actions, revision:
           className={tab === label ? "border-b-2 border-indigo-600 px-4 py-2 font-semibold text-indigo-700" : "px-4 py-2 text-slate-600"}
           onClick={() => { navigateRecordTab(label); if (paging.offset) setPaging({ list: "", offset: 0 }); }}>{label}</button>)}
       </nav>
-      {!selected && (data.sections.length ? data.sections.map(section => <section key={section.name} className="rounded-xl border p-4">
+      {!selected && (data.sections.length ? data.sections.map((section, index) => <section key={index} className="rounded-xl border p-4">
         <h3 className="mb-3 font-semibold">{section.name}</h3>
         <dl className={layoutColumns(section.columns)}>{section.fields.map((field, index) => <div key={index} className="min-w-0">
           <dt className="text-sm text-slate-500">{field.label}</dt>

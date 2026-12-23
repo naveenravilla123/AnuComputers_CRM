@@ -22,7 +22,10 @@ export async function effectiveLayout(
     where: { key: { in: [namedPrefix + assignedId, namedPrefix + "default", legacyKey] } },
   });
 
+  const legacy = settings.find(row => row.key === legacyKey)?.value;
   for (const id of new Set([assignedId, "default"])) {
+    // Auto-created custom defaults track the schema until an administrator saves a layout.
+    if (id === "default" && fallback && !Array.isArray(legacy)) continue;
     const value = settings.find(row => row.key === namedPrefix + id)?.value;
     if (value && typeof value === "object" && !Array.isArray(value) && Array.isArray(value.sections)) {
       return value.sections;
@@ -30,6 +33,5 @@ export async function effectiveLayout(
   }
 
   const base = (fallback ?? defaultLayout(entity, customKeys)).sections;
-  const legacy = settings.find(row => row.key === legacyKey)?.value;
   return Array.isArray(legacy) ? [base[0], ...legacy] : base;
 }

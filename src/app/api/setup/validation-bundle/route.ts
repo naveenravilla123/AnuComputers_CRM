@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validSession } from "@/lib/session";
 import { validationEntities } from "@/lib/metadata-runtime";
+import { customPageDefinitions } from "@/lib/custom-record-pages";
 import { importValidationRules } from "@/lib/import-validation-bundle";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +13,9 @@ const fail = (error: string, status: number) => NextResponse.json({ error }, { s
 export async function GET(request: NextRequest) {
   if (!await validSession(request.cookies.get("anu_session")?.value)) return fail("Unauthorized", 401);
   try {
+    const entities = [...validationEntities, ...(await customPageDefinitions(prisma)).map(definition => "custom:" + definition.key)];
     const rows = await prisma.businessSetting.findMany({
-      where: { key: { in: validationEntities.map(entity => prefix + entity) } },
+      where: { key: { in: entities.map(entity => prefix + entity) } },
       orderBy: { key: "asc" },
     });
     return NextResponse.json({
