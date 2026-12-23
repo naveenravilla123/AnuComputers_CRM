@@ -1,5 +1,7 @@
+import { customRecordName, recordNumberKey } from "@/lib/custom-record-name";
+import { defaultRecordName, parseRecordName } from "@/lib/record-name";
 import { addFieldToDefaultLayouts } from "@/lib/default-layout-fields";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import {lookupTargetExists, lookupRecordExists} from "@/lib/lookup-targets";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -70,15 +72,15 @@ export async function POST(request: NextRequest) {
   if (request.headers.get("origin") !== request.nextUrl.origin) return fail("Invalid origin", 403);
   try {
     const input = await request.json();
-    if (!validKey(input?.object) || typeof input.name !== "string" ||
-        !input.name.trim() || input.name.length > 100) return fail("A valid key and name are required", 400);
+    if (!validKey(input?.object) || (input.action !== "save" &&
+        (typeof input.name !== "string" || !input.name.trim() || input.name.length > 100))) return fail("A valid key and name are required", 400);
 
     const object = input.object;
-    const name = input.name.trim();
+    const name = typeof input.name === "string" ? input.name.trim() : "";
     const definitionKey = definitionPrefix + object;
     const actorId = process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase() || null;
 
-    const result = await prisma.$transaction(async tx => {
+    const write = () => prisma.$transaction(async tx => {
       const definition = await tx.businessSetting.findUnique({ where: { key: definitionKey } });
       if (input.action === "define") {
         if (definition) throw Error("Object key already exists");
@@ -88,7 +90,8 @@ export async function POST(request: NextRequest) {
           where: { key: definitionPrefix + lookup },
         }))) throw Error("Unknown lookup object");
         const fields = parseObjectFields(input.fields ?? []);
-        await tx.businessSetting.create({ data: { key: definitionKey, value: { name, lookup, fields, standardFields: [...customObjectStandardFields] } } });
+        const recordName = parseRecordName(input.recordName);
+        await tx.businessSetting.create({ data: { key: definitionKey, value: { name, lookup, fields, recordName, standardFields: [...customObjectStandardFields] } } });
         const layoutKey = "setup.namedLayout.custom:" + object + ".default";
         const layout = defaultCustomLayout({ name, lookup, fields });
         await tx.businessSetting.upsert({
@@ -98,8 +101,8 @@ export async function POST(request: NextRequest) {
         return { object };
       }
 
-      if (definition && ["rename", "deleteObject", "addField", "editField", "deleteField"].includes(input.action)) {
-        const config = definition.value as { name: string; lookup?: string | null; fields?: Field[] };
+      if (definition && ["rename", "recordNameLabel", "deleteObject", "addField", "editField", "deleteField"].includes(input.action)) {
+        const config = definition.value as CustomLayoutDefinition;
         const recordWhere = { key: { startsWith: recordPrefix + object + "." } };
         const audit = (action: string) => tx.auditLog.create({
           data: { action, entity: object, entityId: object, actorId },
@@ -123,12 +126,19 @@ export async function POST(request: NextRequest) {
             { key: "setup.recordPage.ADMIN.custom:" + object },
             { key: "setup.recordPage.default.custom:" + object },
             { key: "setup.validation.custom:" + object },
+            { key: recordNumberKey(object) },
           ] } });
           await tx.businessSetting.delete({ where: { key: definitionKey } });
           await audit("CUSTOM_OBJECT_DELETED");
           return { deleted: true };
         }
 
+        if (input.action === "recordNameLabel") {
+          const recordName = parseRecordName({ ...(config.recordName ?? defaultRecordName), label: name });
+          await tx.businessSetting.update({ where: { key: definitionKey }, data: { value: { ...config, recordName } } });
+          await audit("CUSTOM_RECORD_NAME_LABEL_UPDATED");
+          return { updated: true };
+        }
         if (input.action === "rename") {
           await tx.businessSetting.update({ where: { key: definitionKey }, data: { value: { ...config, name } } });
           await audit("CUSTOM_OBJECT_RENAMED");
@@ -192,7 +202,7 @@ export async function POST(request: NextRequest) {
       const key = recordPrefix + object + "." + id;
       const previous = input.id ? await tx.businessSetting.findUnique({ where: { key } }) : null;
       if (input.id && !previous) throw Error("Record not found");
-      const config = definition.value as { lookup?: string; fields?: Field[] };
+      const config = definition.value as CustomLayoutDefinition;
       const target = config.lookup;
       const values = validateObjectValues(config.fields ?? [], input.values ?? {});
       for (const field of config.fields ?? []) {
@@ -203,12 +213,13 @@ export async function POST(request: NextRequest) {
       if (lookupId !== null && (typeof lookupId !== "string" || !target || !await tx.businessSetting.findUnique({
         where: { key: recordPrefix + target + "." + lookupId },
       }))) throw Error("Lookup record not found");
+      const recordName = await customRecordName(tx, object, config.recordName, input.name, (previous?.value as { name?: string })?.name);
       const rules = await tx.businessSetting.findUnique({ where: { key: "setup.validation.custom:" + object } });
-      validateRules(rules?.value, { ...values, name, lookupId });
+      validateRules(rules?.value, { ...values, name: recordName, lookupId });
       const prior = previous?.value as { createdBy?: string | null; createdAt?: string; owner?: string | null } | undefined;
       const timestamp = new Date().toISOString();
       const value = {
-        name, lookupId, values,
+        name: recordName, lookupId, values,
         ...customRecordAudit(actorId, timestamp, prior),
       };
       await tx.businessSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
@@ -220,10 +231,18 @@ export async function POST(request: NextRequest) {
       } });
       return { id, record: value };
     }, { isolationLevel: "Serializable" });
-    return NextResponse.json(result);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return NextResponse.json(await write());
+      } catch (error) {
+        if (attempt >= 3 || input.action !== "save" || !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+          !["P2034", "P2010"].includes(error.code) ||
+          (error.code === "P2010" && error.meta?.code !== "40001")) throw error;
+      }
+    }
   } catch (error) {
     const messages = ["Custom API name must end in __c", "Object key already exists", "Unknown lookup object", "Unknown custom object or action",
       "Select a valid lookup object", "Invalid record ID", "Record not found", "Lookup record not found", "Invalid field definition", "Invalid field values", "Field API name is reserved", "Unsupported field type", "An object can have up to 30 custom fields", "Picklist requires 1–100 options of up to 255 characters", "Another custom object has a lookup to this object", "Confirm the object API name to delete its records", "Custom field not found", "Field API name already exists", "Existing records contain missing or incompatible values for this field"];
-    return fail(error instanceof Error && (messages.includes(error.message) || /^(Invalid value:|Unknown field:|Validation:)| is required$/.test(error.message)) ? error.message : "Unable to save custom object data", 409);
+    return fail(error instanceof Error && (messages.includes(error.message) || /^(Invalid value:|Unknown field:|Validation:|Auto Number|Record Name label)| is required(?: and must be at most 100 characters)?$/.test(error.message)) ? error.message : "Unable to save custom object data", 409);
   }
 }

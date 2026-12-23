@@ -1,3 +1,4 @@
+import { customRecordName } from "./custom-record-name";
 import { Prisma } from "@prisma/client";
 import { customRecordAudit, normalizeFieldType, validObjectKey } from "./custom-object-fields";
 import type { CustomLayoutDefinition } from "./custom-object-layout";
@@ -207,8 +208,7 @@ export async function importTransferRows(db: Db, schema: Schema, lines: CsvRow[]
       if (id && !/^[a-zA-Z0-9-]{1,100}$/.test(id)) throw Error("Invalid record ID.");
       if (schema.type === "custom") {
         if (id && !/^[a-f0-9-]{36}$/.test(id)) throw Error("Use a 36-character record ID or leave it blank.");
-        const name = values.name?.trim();
-        if (!name || name.length > 100) throw Error("Record Name must be 1–100 characters.");
+        const name = await customRecordName(db, entity.slice(7), schema.definition.recordName, values.name);
         const lookupId = values.lookupId?.trim() || null;
         if (lookupId && (!schema.definition.lookup || !await lookupRecordExists(db, schema.definition.lookup, lookupId))) {
           throw Error("Related record does not exist. Import the parent records first.");

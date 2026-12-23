@@ -28,6 +28,7 @@ const customLayouts = load("src/lib/custom-object-layout.ts", () => customFields
 const layoutRuntime = load("src/lib/effective-layout.ts", () => metadata);
 const customPages = load("src/lib/custom-record-pages.ts", name => ({
   "./custom-object-layout": customLayouts,
+  "./table-columns": load("src/lib/table-columns.ts"),
   "./effective-layout": layoutRuntime,
   "./record-audit-details": auditDetails,
   "./record-layout": recordLayout,
@@ -124,6 +125,8 @@ test("Customer 360 uses assigned sections and returns only authorized related fi
   const dependencies = {
     "next/server": { NextResponse: { json: (body, options) => ({ body, status: options?.status ?? 200 }) } },
     "@/lib/prisma": { prisma },
+    "@/lib/table-columns": load("src/lib/table-columns.ts"),
+    "@/lib/object-manager-catalog": load("src/lib/object-manager-catalog.ts"),
     "@/lib/request-access": { authorizeRequest: async () => ({
       allowed: true, access: { kind: "staff", user: { id: "sales-user", role: "SALES", profileId: "custom.sales", permissions, fieldPermissions } },
     }) },
@@ -309,4 +312,16 @@ test("integrated profile and permission-set field grants reject unknown fields a
   assert.throws(() => validateSecurityFields(["Customer:name:EDIT"], fields), /requires read/);
   assert.throws(() => validateSecurityFields(["Customer:owner:READ", "Customer:owner:EDIT"], fields), /Invalid field/);
   assert.throws(() => validateSecurityFields(["Customer:deletedField:READ"], fields), /Invalid field/);
+});
+
+test("custom record name validates numbering formats and keeps the API field as name", () => {
+  const names = load("src/lib/record-name.ts");
+  const config = names.parseRecordName({ label: " Contract Number ", type: "AUTO_NUMBER", format: "AMC-{0000}", start: 5 });
+  assert.equal(config.label, "Contract Number");
+  assert.equal(names.formatRecordNumber(config.format, BigInt(config.start)), "AMC-0005");
+  assert.equal(names.formatRecordNumber(config.format, 10000n), "AMC-10000");
+  assert.throws(() => names.parseRecordName({ label: "Name", type: "AUTO_NUMBER", format: "AMC-001", start: 1 }));
+  const primary = customLayouts.customLayoutFields({ name: "Contract", recordName: config }).find(field => field.key === "name");
+  assert.equal(primary.label, "Contract Number");
+  assert.equal(names.parseRecordName(undefined).type, "TEXT");
 });

@@ -1,7 +1,8 @@
+import { relatedColumnKey, resolveTableColumns } from "./table-columns";
 import type { Prisma } from "@prisma/client";
 import { customLayoutFields, defaultCustomLayout, type CustomLayoutDefinition } from "./custom-object-layout";
 import { effectiveLayout } from "./effective-layout";
-import { resolveRecordAudit } from "./record-audit-details";
+import { resolveRecordAudit, resolveRecordAudits } from "./record-audit-details";
 import { resolveLayout } from "./record-layout";
 import { defaultRecordTabs, recordPageObjects, recordRelationships, type RecordPageData, type RecordTab } from "./record-pages";
 import { fieldLabel } from "./setup-metadata";
@@ -49,7 +50,7 @@ export function pageCatalog(definitions: Definition[]) {
       if (related) related.lists.push(...children.map(list => list.key));
       else defaults.push({ label: "Related", lists: children.map(list => list.key) });
     }
-    return { ...object, defaults, relations: [...native, ...children].map(({ key, label }) => ({ key, label })) };
+    return { ...object, defaults, relations: [...native, ...children].map(({ key, label, target }) => ({ key, label, target })) };
   });
 }
 
@@ -66,13 +67,27 @@ export async function customRelatedLists(db: Prisma.TransactionClient, entity: s
     .map(async ({ field, ...list }) => {
       const prefix = customRecordPrefix + list.target.slice(7) + ".";
       const offset = params.get("list") === list.key ? Math.min(5000, Math.max(0, Number.parseInt(params.get("offset") ?? "", 10) || 0)) : 0;
-      const rows = await db.businessSetting.findMany({
+      const target = definitions.find(definition => "custom:" + definition.key === list.target);
+      const [settings, rows] = await Promise.all([
+        db.businessSetting.findUnique({ where: { key: relatedColumnKey(entity, list.key) } }),
+        db.businessSetting.findMany({
         where: { key: { startsWith: prefix }, value: { path: field === "lookupId" ? [field] : ["values", field], equals: id } },
         orderBy: { key: "asc" }, skip: offset, take: 51,
+        }),
+      ]);
+      const available = target ? customLayoutFields(target).filter(field => field.key !== "lookupId" &&
+        !target.fields?.some(item => item.key === field.key && item.type === "LOOKUP")) : [{ key: "name", label: "Record Name" }];
+      const columns = resolveTableColumns(available, ["name"], Array.isArray(settings?.value) ? settings.value as string[] : undefined);
+      const page = rows.slice(0, 50);
+      const recordValues = columns.some(column => ["owner", "createdBy", "lastModifiedBy"].includes(column.key))
+        ? await resolveRecordAudits(db, page.map(row => row.value)) : page.map(row => row.value);
+      const records = page.map((row, index) => {
+        const value = (recordValues[index] ?? {}) as Record<string, unknown>;
+        const values = value.values as Record<string, unknown> | undefined;
+        return { id: row.key.slice(prefix.length), ...Object.fromEntries(columns.map(({ key }) => [key, values?.[key] ?? value[key]])) };
       });
       return {
-        ...list, columns: [{ key: "name", label: "Record Name" }], hasMore: rows.length > 50,
-        rows: rows.slice(0, 50).map(row => ({ id: row.key.slice(prefix.length), name: (row.value as { name?: string }).name })),
+        ...list, columns, hasMore: rows.length > 50, rows: records,
       };
     }));
 }

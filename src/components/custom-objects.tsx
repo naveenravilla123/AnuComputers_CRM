@@ -9,9 +9,10 @@ import { objectManagerCatalog } from "@/lib/object-manager-catalog";
 import { fieldLabel } from "@/lib/setup-metadata";
 
 import { workspaceNavigationChanged } from "./use-workspace-navigation";
+import { defaultRecordName, standardRecordNameKeys, type RecordName } from "@/lib/record-name";
 import { defaultCustomLayout } from "@/lib/custom-object-layout";
 import TableColumnsSetup from "./table-columns-setup";
-import { useTableColumns } from "./use-table-columns";
+import { tableColumnsChanged, useTableColumns } from "./use-table-columns";
 import { formatTableCell, resolveTableColumns } from "@/lib/table-columns";
 import StandardRecords from "./standard-records";
 import RecordPage from "./record-page";
@@ -19,7 +20,7 @@ import MetadataFields from "./metadata-fields";
 import {editableStandardFields} from "@/lib/standard-field-overrides";
 import { customFieldTypes, customObjectStandardFields, normalizeFieldType, type ObjectField as Field } from "@/lib/custom-object-fields";
 type Values = Record<string, string | number | boolean>;
-type CustomObject = { key: string; definition: { name: string; lookup: string | null; fields?: Field[] } };
+type CustomObject = { key: string; definition: { name: string; lookup: string | null; fields?: Field[]; recordName?: RecordName } };
 type RecordRow = { id: string; record: {
   name: string;
   createdAt?: string | null;
@@ -111,6 +112,8 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
   }, [shortcut]);
   const [revision, setRevision] = useState(0);
   const [definition, setDefinition] = useState({ key: "", name: "", lookup: "" });
+  const [newRecordName, setNewRecordName] = useState<RecordName>(defaultRecordName);
+  const [recordNameLabel, setRecordNameLabel] = useState<string | null>(null);
   const [keyEdited, setKeyEdited] = useState(false);
   const [draft, setDraft] = useState<{ id?: string; name: string; lookupId: string; values: Values }>({ name: "", lookupId: "", values: {} });
   const [createOpen, setCreateOpen] = useState(false);
@@ -139,6 +142,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
         setObjectSection("fields");
         setNewObject(false);
         setDefinition({ key: "", name: "", lookup: "" });
+        setNewRecordName(defaultRecordName);
         setKeyEdited(false);
       }
       if(result.deleted) {
@@ -149,6 +153,8 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
         window.dispatchEvent(new Event(workspaceNavigationChanged));
       }
       setRenameLabel(null);
+      setRecordNameLabel(null);
+      if (payload.action === "recordNameLabel") window.dispatchEvent(new Event(tableColumnsChanged));
       setCreateOpen(false);
       resetRecord();
       setFieldDraft(null);
@@ -172,7 +178,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
     void save({ action: "save", object, ...draft });
   };
   const recordFields = (current: CustomObject) => <MetadataFields sections={layoutSections} fields={[
-          {key:"name",label:"Record Name",type:"TEXT",required:true},
+          {key:"name",label:current.definition.recordName?.label ?? "Record Name",type:"TEXT",required:true},
           ...(current.definition.lookup ? [{key:"lookupId",label:"Related record",type:"LOOKUP",required:false,options:[current.definition.lookup]}] : []),
           ...(current.definition.fields ?? []).map(field=>({
             ...field, type:normalizeFieldType(field.type), required:!!field.required,
@@ -183,7 +189,9 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
             ? { ...previous, [key]:String(value) }
             : { ...previous, values:{...previous.values,[key]:value} })}
           renderCustomField={field=>field.key==="name"
-            ? <label>Record Name *<input className={input} required maxLength={100} value={draft.name}
+            ? <label>{field.label}<input className={input} required={current.definition.recordName?.type !== "AUTO_NUMBER"}
+              readOnly={current.definition.recordName?.type === "AUTO_NUMBER"} placeholder={current.definition.recordName?.type === "AUTO_NUMBER" ? "Assigned on save" : undefined}
+              maxLength={100} value={draft.name}
               onChange={event=>setDraft(previous=>({...previous,name:event.target.value}))}/></label>
             : null}/>;
 
@@ -195,6 +203,8 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
           <Plus size={16} aria-hidden="true"/>New {current.definition.name}
         </button>
       </header>}
+      {workspaceObject && !recordId && <details><summary className="cursor-pointer text-sm">Configure list columns</summary>
+        <TableColumnsSetup entity={"custom:" + object}/></details>}
       {recordId && <RecordPage record={{ entity: "custom:" + object, id: recordId }} revision={revision}
         onClose={closeCrmRecord} onEdit={selectedRecord ? () => editRecord(selectedRecord) : undefined}/>}
       {workspaceObject ? (createOpen || draft.id) && <RecordDialog label={editorTitle(current)} onSubmit={submitRecord}
@@ -209,7 +219,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
         {draft.id && <button type="button" className="ml-2" onClick={resetRecord}>Cancel edit</button>}
       </form>}
       {(!workspaceObject || !recordId) && <CustomRecordTable rows={data.records} columns={resolveTableColumns(customColumns?.available ??
-        [{key:"name",label:"Name"},{key:"owner",label:"Owner"},{key:"createdBy",label:"Created By"},{key:"lastModifiedBy",label:"Last Modified By"}],
+        [{key:"name",label:current.definition.recordName?.label ?? "Record Name"},{key:"owner",label:"Owner"},{key:"createdBy",label:"Created By"},{key:"lastModifiedBy",label:"Last Modified By"}],
         ["name","owner","createdBy","lastModifiedBy"], customColumns?.keys)}
         onOpen={id => {
           resetRecord();
@@ -235,7 +245,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
         .map(item => ({...item, required: false, custom: false})),
       ...standardFields.filter(item => item.entity === standard).map(item => ({ ...item, type: item.type === "LOOKUP" ? "Lookup ? " + item.options?.[0] : item.type, custom: true }))]
     : current ? [
-      ...customObjectStandardFields.map(item => ({ ...item, required: item.key === "Name", custom: false })),
+      ...customObjectStandardFields.map(item => ({ ...item, ...(item.key === "Name" && current.definition.recordName ? { label: current.definition.recordName.label, type: current.definition.recordName.type === "AUTO_NUMBER" ? "Auto Number" : "TEXT" } : {}), required: item.key === "Name", custom: false })),
       ...(current.definition.lookup ? [{ key: "lookupId", label: "Related record",
         type: "Lookup → " + current.definition.lookup, required: false, custom: true }] : []),
       ...(current.definition.fields ?? []).map(item => ({ ...item, type: item.type === "LOOKUP" ? "Lookup ? " + item.target : normalizeFieldType(item.type), custom: true })),
@@ -261,7 +271,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
       </table>
     </>}
     {(standard || current || newObject) && <button type="button" className="text-indigo-700 hover:underline" disabled={busy || setupBusy}
-      onClick={() => { if (shortcut) navigateSetup("Object Manager");setStandard("");setObject("");setNewObject(false);setFieldDraft(null);setRenameLabel(null);resetRecord(); }}>← All Objects</button>}
+      onClick={() => { if (shortcut) navigateSetup("Object Manager");setStandard("");setObject("");setNewObject(false);setFieldDraft(null);setRenameLabel(null);setRecordNameLabel(null);resetRecord(); }}>← All Objects</button>}
     {(standard || current) && <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-xl font-semibold">{standard ? fieldLabel(standard) : current?.definition.name}</h3>
@@ -299,7 +309,16 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
         {(current || editableObjects.includes(standard)) && <button type="button" className={button}
           onClick={() => {setEditingField(false);setFieldKeyEdited(false);setFieldDraft(current ? { ...emptyField, key: "", type: "TEXT" } : { ...emptyField });}}>New Field</button>}
       </div>
-      {standardDraft && <form className="space-y-2 rounded border p-3" onSubmit={async event=>{event.preventDefault();if(await onFieldSave({action:"standardField",entity:standard,...standardDraft}))setStandardDraft(null)}}><h5 className="font-semibold">Edit standard field</h5><label>Field label <input className={input} required maxLength={100} value={standardDraft.label} onChange={event=>setStandardDraft({...standardDraft,label:event.target.value})}/></label><label className="block"><input type="checkbox" checked={standardDraft.required} disabled={editableStandardFields[standard]?.[standardDraft.key]===true} onChange={event=>setStandardDraft({...standardDraft,required:event.target.checked})}/> Required</label>{editableStandardFields[standard]?.[standardDraft.key]===true&&<p className="text-sm text-slate-600">This field is required by the CRM and cannot be optional.</p>}<button className={button} disabled={setupBusy}>Save field</button><button type="button" className="ml-3" onClick={()=>setStandardDraft(null)}>Cancel</button></form>}
+      {standardDraft && <form className="space-y-2 rounded border p-3" onSubmit={async event=>{event.preventDefault();if(await onFieldSave({action:"standardField",entity:standard,...standardDraft})){setStandardDraft(null);window.dispatchEvent(new Event(tableColumnsChanged))}}}><h5 className="font-semibold">Edit standard field</h5><label>Field label <input className={input} required maxLength={100} value={standardDraft.label} onChange={event=>setStandardDraft({...standardDraft,label:event.target.value})}/></label><label className="block"><input type="checkbox" checked={standardDraft.required} disabled={!Object.hasOwn(editableStandardFields[standard]??{},standardDraft.key)||editableStandardFields[standard]?.[standardDraft.key]===true} onChange={event=>setStandardDraft({...standardDraft,required:event.target.checked})}/> Required</label>{editableStandardFields[standard]?.[standardDraft.key]===true&&<p className="text-sm text-slate-600">This field is required by the CRM and cannot be optional.</p>}<button className={button} disabled={setupBusy}>Save field</button><button type="button" className="ml-3" onClick={()=>setStandardDraft(null)}>Cancel</button></form>}
+      {current && recordNameLabel !== null && <form className="space-y-2 rounded border p-3" onSubmit={event => {
+        event.preventDefault();
+        void save({ action: "recordNameLabel", object, name: recordNameLabel });
+      }}>
+        <label>Record Name label<input className={input} required maxLength={100} value={recordNameLabel}
+          onChange={event => setRecordNameLabel(event.target.value)}/></label>
+        <button className={button} disabled={busy}>Save label</button>
+        <button type="button" className="ml-3" onClick={() => setRecordNameLabel(null)}>Cancel</button>
+      </form>}
       {fieldDraft && <form className="space-y-2 rounded border p-3" onSubmit={async event => {
         event.preventDefault();
         if (current) {
@@ -322,13 +341,14 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
       </form>}
       <label>Find a field <input className={input} value={fieldQuery} onChange={event => setFieldQuery(event.target.value)} /></label>
       <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm">
-        <thead><tr>{["Field Label","API Name","Data Type","Origin","Required",...((current || editableObjects.includes(standard))?["Actions"]:[])].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
+        <thead><tr>{["Field Label","API Name","Data Type","Origin","Required",...((current || standard)?["Actions"]:[])].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
         <tbody>{objectFields.filter(item => [item.label,item.key,item.type].join(" ").toLowerCase().includes(fieldQuery.trim().toLowerCase())).map(item =>
           <tr key={item.key} className="border-t">
             <td className="p-2">{item.label}</td><td className="p-2">{item.key}</td><td className="p-2">{displayType(item.key, item.type)}</td>
             <td className="p-2">{item.custom ? "Custom" : "Standard"}</td><td className="p-2">{item.required ? "Yes" : "No"}</td>
             {current && <td className="p-2">{(() => {
               const existing = current.definition.fields?.find(field => field.key === item.key);
+              if (item.key === "Name" && !item.custom) return <button type="button" className="text-indigo-700" onClick={() => setRecordNameLabel(item.label)}>Edit label</button>;
               if (!existing || !item.custom) return null;
               return <div className="flex gap-2">
                 <button type="button" className="text-indigo-700" disabled={busy} onClick={() => {
@@ -343,7 +363,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
                 }}>Delete</button>
               </div>;
             })()}</td>}
-            {editableObjects.includes(standard) && <td className="p-2">{!item.custom ? (Object.prototype.hasOwnProperty.call(editableStandardFields[standard]??{},item.key) ? <button type="button" className="text-indigo-700" onClick={()=>{setFieldDraft(null);setStandardDraft({key:item.key,label:item.label,required:!!item.required})}}>Edit</button> : <span className="text-slate-500">Managed by CRM</span>) : (() => {
+            {standard && <td className="p-2">{!item.custom ? ((standardRecordNameKeys[standard]===item.key||Object.hasOwn(editableStandardFields[standard]??{},item.key)) ? <button type="button" className="text-indigo-700" onClick={()=>{setFieldDraft(null);setStandardDraft({key:item.key,label:item.label,required:!!item.required})}}>Edit</button> : <span className="text-slate-500">Managed by CRM</span>) : (() => {
               const existing = standardFields.find(field => field.entity === standard && field.key === item.key);
               if (!existing) return null;
               return <div className="flex gap-2">
@@ -366,7 +386,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
       <h3 className="text-xl font-semibold">New Custom Object</h3>
       <form className="mt-3 space-y-2" onSubmit={event => {
         event.preventDefault();
-        void save({ action: "define", object: definition.key, name: definition.name, lookup: definition.lookup });
+        void save({ action: "define", object: definition.key, name: definition.name, lookup: definition.lookup, recordName: newRecordName });
       }}>
         <label>Object label <input className={input} required maxLength={100} value={definition.name}
           onChange={event => {
@@ -376,6 +396,22 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
           }} /></label>
         <label>Object key <input className={input} required pattern="[a-z][a-z0-9_]{0,36}__c" value={definition.key}
           onChange={event => {setKeyEdited(true);setDefinition({ ...definition, key: event.target.value });}} /></label>
+        <fieldset className="space-y-2 rounded border p-3">
+          <legend>Record Name (API name: Name)</legend>
+          <label>Field label<input className={input} required maxLength={100} value={newRecordName.label}
+            onChange={event => setNewRecordName({ ...newRecordName, label: event.target.value })}/></label>
+          <label>Data type<select className={input} value={newRecordName.type} onChange={event => setNewRecordName({
+            ...newRecordName, type: event.target.value === "AUTO_NUMBER" ? "AUTO_NUMBER" : "TEXT",
+            format: newRecordName.format ?? "REC-{0000}", start: newRecordName.start ?? 1,
+          })}><option value="TEXT">Text</option><option value="AUTO_NUMBER">Auto Number</option></select></label>
+          {newRecordName.type === "AUTO_NUMBER" && <>
+            <label>Display format<input className={input} required maxLength={80} value={newRecordName.format}
+              onChange={event => setNewRecordName({ ...newRecordName, format: event.target.value })}/></label>
+            <p className="text-sm text-slate-600">Use a counter placeholder such as AMC-{"{0000}"}.</p>
+            <label>Starting number<input className={input} type="number" required min={1} max={1000000000}
+              value={newRecordName.start} onChange={event => setNewRecordName({ ...newRecordName, start: Number(event.target.value) })}/></label>
+          </>}
+        </fieldset>
         <label>Lookup object <select className={input} value={definition.lookup}
           onChange={event => setDefinition({ ...definition, lookup: event.target.value })}>
           <option value="">None</option>
@@ -384,7 +420,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
         <section className="rounded-lg bg-slate-50 p-4">
           <h4 className="font-semibold">Standard fields added automatically</h4>
           <ul className="mt-2 grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-            {customObjectStandardFields.map(field => <li key={field.key} className="rounded border bg-white px-3 py-2">
+            {customObjectStandardFields.filter(field => field.key !== "Name").map(field => <li key={field.key} className="rounded border bg-white px-3 py-2">
               {field.label}<span className="ml-2 text-xs text-slate-500">{field.key}</span>
             </li>)}
           </ul>

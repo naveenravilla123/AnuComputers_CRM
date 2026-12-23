@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { type RecordTab } from "@/lib/record-pages";
+import TableColumnsSetup from "./table-columns-setup";
 import { setupRoles } from "@/lib/setup-metadata";
 
-type Settings = { objects: { key: string; label: string; defaults: RecordTab[]; relations: { key: string; label: string }[] }[]; profiles: { id: string; name: string; role: string }[]; configurations: Record<string, RecordTab[]> };
+type Settings = { objects: { key: string; label: string; defaults: RecordTab[]; relations: { key: string; label: string; target: string }[] }[]; profiles: { id: string; name: string; role: string }[]; configurations: Record<string, RecordTab[]> };
 
 export default function RecordPageSetup() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [related, setRelated] = useState("");
   const [entity, setEntity] = useState("Customer");
   const [profile, setProfile] = useState("default");
   const [draft, setDraft] = useState<RecordTab[] | null>(null);
@@ -66,7 +68,7 @@ export default function RecordPageSetup() {
     <fieldset disabled={!settings || busy} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">Object<select className="mt-1 block w-full rounded border p-2" value={entity}
-          onChange={event => { setEntity(event.target.value); setProfile("default"); setDraft(null); setMessage(""); }}>
+          onChange={event => { setEntity(event.target.value); setRelated(""); setProfile("default"); setDraft(null); setMessage(""); }}>
           {settings?.objects.map(object => <option key={object.key} value={object.key}>{object.label}</option>)}
         </select></label>
         <label className="text-sm">Profile<select className="mt-1 block w-full rounded border p-2" value={profile}
@@ -106,6 +108,15 @@ export default function RecordPageSetup() {
           onClick={() => save(true)}>Use inherited tabs</button>}
       </div>
     </fieldset>
+    {!!relations.length && <section className="space-y-2 border-t pt-4">
+      <h3 className="font-semibold">Related list columns</h3>
+      <label>Related list<select className="ml-2 rounded border p-2" value={related} onChange={event => setRelated(event.target.value)}>
+        <option value="">Select a related list</option>
+        {relations.map(relation => <option key={relation.key} value={relation.key}>{relation.label}</option>)}
+      </select></label>
+      {relations.filter(relation => relation.key === related).map(relation =>
+        <TableColumnsSetup key={relation.key} entity={relation.target} parent={entity} relation={relation.key}/>)}
+    </section>}
     {message && <p role="status">{message}</p>}
   </section>;
 }

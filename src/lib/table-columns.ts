@@ -34,3 +34,7 @@ export function formatTableCell(value: unknown) {
   }
   return String(value);
 }
+
+export function relatedColumnKey(entity: string, relation: string) {
+  return "setup.relatedColumns." + entity + "." + relation;
+}

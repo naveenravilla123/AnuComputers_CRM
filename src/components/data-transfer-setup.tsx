@@ -99,7 +99,7 @@ export default function DataTransferSetup() {
         Upload a UTF-8 CSV with up to {importLimit} rows and a file size of 512 KB or less. The template includes your CRM custom fields.
         Import creates records. Leave the ID blank to generate one, or keep source IDs when migrating related records.
         Use record IDs in lookup columns and import parent records before their related records.
-        For Branch and Staff, a blank Business ID uses the current company.
+        Auto Number objects assign a new record name on import. For Branch and Staff, a blank Business ID uses the current company.
       </p>
       <label className="text-sm font-semibold">CSV file
         <input type="file" key={entity} accept=".csv,text/csv" disabled={!!busy} className="mt-1 block max-w-full text-sm"

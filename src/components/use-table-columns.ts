@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import type { TableColumn } from "@/lib/table-columns";
 
-export type TableColumnSettings = { available: TableColumn[]; keys: string[] | null };
+export type TableColumnSettings = { available: TableColumn[]; keys: string[] | null; defaults?: string[] };
 export const tableColumnsChanged = "crm-table-columns-changed";
 
-export function useTableColumns(entity: string) {
+export function useTableColumns(entity: string, parent?: string, relation?: string) {
+  const query = new URLSearchParams({ entity, ...(parent && relation && { parent, relation }) }).toString();
   const [state, setState] = useState<{ entity: string; settings?: TableColumnSettings; error?: string }>();
   useEffect(() => {
     if (!entity) return;
@@ -15,13 +16,13 @@ export function useTableColumns(entity: string) {
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      fetch("/api/setup/table-columns?entity=" + encodeURIComponent(entity), { signal, cache: "no-store" })
+      fetch("/api/setup/table-columns?" + query, { signal, cache: "no-store" })
         .then(async response => {
           const data = await response.json();
           if (!response.ok) throw Error(data.error);
-          if (!signal.aborted) setState({ entity, settings: data });
+          if (!signal.aborted) setState({ entity: query, settings: data });
         })
-        .catch(error => { if (!signal.aborted) setState({ entity, error: error.message }); });
+        .catch(error => { if (!signal.aborted) setState({ entity: query, error: error.message }); });
     }
     load();
     window.addEventListener(tableColumnsChanged, load);
@@ -29,6 +30,6 @@ export function useTableColumns(entity: string) {
       controller.abort();
       window.removeEventListener(tableColumnsChanged, load);
     };
-  }, [entity]);
-  return state?.entity === entity ? state : undefined;
+  }, [entity, query]);
+  return state?.entity === query ? state : undefined;
 }

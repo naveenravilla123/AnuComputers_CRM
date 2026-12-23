@@ -1,3 +1,5 @@
+import { relatedColumnKey, resolveTableColumns } from "@/lib/table-columns";
+import { objectManagerCatalog } from "@/lib/object-manager-catalog";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authorizeRequest } from "@/lib/request-access";
@@ -94,8 +96,25 @@ export async function GET(request: NextRequest) {
     const relations = recordRelationships(entity);
     const readableLists = await Promise.all(relations.filter(relation => tabs.some(tab => tab.lists.includes(relation.key)))
       .map(async relation => {
-        const columns = relation.columns.filter(key => canRead(relation.target, key));
-        if (!columns.length) return null;
+        const target = relation.target;
+        const [columnSetting, fieldLabels] = await Promise.all([
+          prisma.businessSetting.findUnique({ where: { key: relatedColumnKey(entity, relation.key) } }),
+          getStandardOverrides(prisma, target),
+        ]);
+        const configured = Array.isArray(columnSetting?.value) ? columnSetting.value.filter((key): key is string => typeof key === "string") : undefined;
+        const scalars = (objectManagerCatalog[target] ?? []).filter(field =>
+          field.key !== "id" && !field.key.endsWith("Id") && !field.type.includes("→") && !["Json", "Bytes"].includes(field.type));
+        const custom = configured?.length ? await prisma.customField.findMany({
+          where: { entity: target, key: { in: configured }, type: { not: "LOOKUP" } },
+          select: { key: true, label: true },
+        }) : [];
+        const available = [...scalars.map(({ key }) => ({ key, label: fieldLabels[key]?.label ??
+          recordSystemFields.find(field => field.key === key)?.label ?? fieldLabel(key) })), ...custom];
+        const selected = resolveTableColumns(available, relation.columns, configured)
+          .filter(column => canRead(target, column.key));
+        if (!selected.length) return null;
+        const resolvedCustom = new Set(custom.map(field => field.key));
+        const columns = selected.map(column => column.key).filter(key => !resolvedCustom.has(key));
         const targetId = relation.source ? record[relation.source] : id;
         if (relation.source && (!canRead(entity, relation.source) || typeof targetId !== "string")) return null;
         const intermediate = { lead: "Lead", asset: "Asset", invoice: "Invoice" } as Record<string, string>;
@@ -130,9 +149,20 @@ export async function GET(request: NextRequest) {
           where, select: Object.fromEntries(["id", ...columns].map(key => [key, true])),
           orderBy: { id: "asc" }, skip: offset, take: 51,
         });
+        const page = rows.slice(0, 50);
+        const prefix = "custom.values." + target + ".";
+        if (page.length && selected.some(column => resolvedCustom.has(column.key))) {
+          const entries = await prisma.businessSetting.findMany({ where: { key: { in: page.map(row => prefix + row.id) } } });
+          const byId = new Map(entries.map(row => [row.key.slice(prefix.length), row.value]));
+          for (const row of page) {
+            const data = byId.get(row.id);
+            if (!data || typeof data !== "object" || Array.isArray(data)) continue;
+            for (const column of selected) if (resolvedCustom.has(column.key)) row[column.key] = data[column.key];
+          }
+        }
         return {
           key: relation.key, label: relation.label, target: relation.target,
-          columns: columns.map(key => ({ key, label: fieldLabel(key) })), rows: rows.slice(0, 50), hasMore: rows.length > 50,
+          columns: selected, rows: page, hasMore: rows.length > 50,
         };
       }));
     if (!staff) readableLists.push(...await customRelatedLists(prisma, entity, id, definitions, tabs, params));

@@ -17,7 +17,7 @@ const getDefault = () => definition ? defaultCustomLayout(definition) : defaultL
 const [section,setSection] = useState(mode==="Layout Assignments"?"Layout Assignments":"Page Layouts");
 const assignmentRole = definition ? "ADMIN" : role;
 const customProfiles=data.settings.filter(s=>s.key.startsWith("setup.customProfile.")).map(s=>({key:"custom."+s.key.slice("setup.customProfile.".length),value:s.value as {name:string;fieldPermissions?:string[]}}));
-const fields=definition?customLayoutFields(definition).map(f=>({...f,type:"",})):[...recordLayoutFields(entity).map(f=>({...f,label:recordSystemFields.find(field=>field.key===f.key)?.label??fieldLabel(f.key),kind:isRecordSystemField(f.key)?"System":"Standard"})),...data.custom.filter(f=>f.entity===entity).map(f=>({...f,kind:"Custom"}))];
+const fields=definition?customLayoutFields(definition).map(f=>({...f,type:"",})):[...recordLayoutFields(entity).map(f=>({...f,label:((data.settings.find(setting=>setting.key==="setup.standardFields."+entity)?.value as Record<string,{label:string}>|undefined)?.[f.key]?.label)??recordSystemFields.find(field=>field.key===f.key)?.label??fieldLabel(f.key),kind:isRecordSystemField(f.key)?"System":"Standard"})),...data.custom.filter(f=>f.entity===entity).map(f=>({...f,kind:"Custom"}))];
 const savedDefaultKey="setup.namedLayout."+entity+".default";
 const autoDefault=!!definition&&!data.settings.some(s=>s.key==="setup.layout."+entity);
 const layouts=[getDefault(),...data.settings.filter(s=>s.key.startsWith("setup.namedLayout."+entity+".")&&(!autoDefault||s.key!==savedDefaultKey)).map(s=>s.value as Layout)].filter((l,i,a)=>!a.slice(i+1).some(v=>v.id===l.id));

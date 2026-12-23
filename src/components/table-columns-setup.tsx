@@ -4,15 +4,15 @@ import { useState } from "react";
 import { maxTableColumns, tableColumnDefaults } from "@/lib/table-columns";
 import { tableColumnsChanged, useTableColumns, type TableColumnSettings } from "./use-table-columns";
 
-export default function TableColumnsSetup({ entity }: { entity: string }) {
-  const state = useTableColumns(entity);
+export default function TableColumnsSetup({ entity, parent, relation }: { entity: string; parent?: string; relation?: string }) {
+  const state = useTableColumns(entity, parent, relation);
   if (!state?.settings) return <p role={state?.error ? "alert" : "status"}>{state?.error || "Loading fields…"}</p>;
-  return <ColumnEditor key={entity} entity={entity} settings={state.settings}/>;
+  return <ColumnEditor key={JSON.stringify([entity, parent, relation])} entity={entity} settings={state.settings} parent={parent} relation={relation}/>;
 }
 
-function ColumnEditor({ entity, settings }: { entity: string; settings: TableColumnSettings }) {
+function ColumnEditor({ entity, settings, parent, relation }: { entity: string; settings: TableColumnSettings; parent?: string; relation?: string }) {
   const { available } = settings;
-  const defaults = tableColumnDefaults[entity] ?? available.slice(0, 4).map(column => column.key);
+  const defaults = settings.defaults ?? tableColumnDefaults[entity] ?? available.slice(0, 4).map(column => column.key);
   const [selected, setSelected] = useState(settings.keys ?? defaults);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -25,7 +25,7 @@ function ColumnEditor({ entity, settings }: { entity: string; settings: TableCol
     setNotice("");
     setError("");
     try {
-      const response = await fetch("/api/setup/table-columns?entity=" + encodeURIComponent(entity), {
+      const response = await fetch("/api/setup/table-columns?" + new URLSearchParams({ entity, ...(parent && relation && { parent, relation }) }), {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: next }),
       });
       if (!response.ok) throw Error((await response.json()).error);
