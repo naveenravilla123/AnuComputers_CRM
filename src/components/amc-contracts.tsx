@@ -14,17 +14,28 @@ const primary = "rounded-lg bg-[#00535b] px-3 py-2 text-white disabled:opacity-5
 const secondary = "rounded-lg border px-3 py-2";
 const newDevice = { brand: "", model: "", serialNumber: "" };
 
-function newContract(): Contract {
-  const startDate = serviceDate();
-  const end = new Date(startDate + "T00:00:00Z");
-  end.setUTCFullYear(end.getUTCFullYear() + 1);
-  end.setUTCDate(end.getUTCDate() - 1);
-  return { id: "", name: "", customerId: "", startDate, endDate: end.toISOString().slice(0, 10),
-    annualFee: "0", visitFee: "0", coversLabour: true, coversParts: false, assetIds: [] };
+type AmcOption = { id: string; name: string; status: string; coverage: Coverage | null };
+type AmcDevice = { id: string; name: string; type: string; serialNumber: string };
+export function useAmcDevices(customerId: string, amcId: string, revision: number) {
+  const [state, setState] = useState<{ customerId: string; amcId: string; devices: AmcDevice[]; error?: string }>();
+  useEffect(() => {
+    if (!customerId || !amcId) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ customerId, amcId });
+    fetch("/api/amc?" + params, { signal: controller.signal, cache: "no-store" }).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error);
+      if (!controller.signal.aborted) setState({ customerId, amcId, devices: data.devices });
+    }).catch(error => {
+      if (!controller.signal.aborted) setState({ customerId, amcId, devices: [], error: error.message });
+    });
+    return () => controller.abort();
+  }, [customerId, amcId, revision]);
+  return state?.customerId === customerId && state.amcId === amcId ? state : undefined;
 }
 
 export function useServiceDevices(customerId: string, revision = 0) {
-  const [state, setState] = useState<{ customerId: string; devices: Device[]; error?: string }>();
+  const [state, setState] = useState<{ customerId: string; devices: Device[]; amcs: AmcOption[]; error?: string }>();
   useEffect(() => {
     if (!customerId) return;
     const controller = new AbortController();
@@ -32,10 +43,10 @@ export function useServiceDevices(customerId: string, revision = 0) {
       .then(async response => {
         const data = await response.json();
         if (!response.ok) throw Error(response.status === 403 ? "Registered device access is unavailable for this user." : data.error);
-        if (!controller.signal.aborted) setState({ customerId, devices: data.assets });
+        if (!controller.signal.aborted) setState({ customerId, devices: data.assets, amcs: data.amcs ?? [] });
       })
       .catch(error => {
-        if (!controller.signal.aborted) setState({ customerId, devices: [], error: error.message });
+        if (!controller.signal.aborted) setState({ customerId, devices: [], amcs: [], error: error.message });
       });
     return () => controller.abort();
   }, [customerId, revision]);
@@ -107,8 +118,7 @@ export default function AmcContracts() {
   const today = serviceDate();
   return <section className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold">AMC Contracts</h2>
-      {!draft && !invoicing && <button className={primary} type="button" onClick={() => { setDraft(newContract()); setDevices([]); setNotice(""); }}>New AMC contract</button>}
+      <h2 className="text-lg font-semibold">Previously saved AMC contracts</h2>
     </header>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="rounded bg-red-50 p-3 text-red-700">{error}</p>}
@@ -121,7 +131,7 @@ export default function AmcContracts() {
     </form>}
     {draft && <form className="space-y-4 rounded-xl border bg-white p-4" onSubmit={save}>
       <fieldset disabled={busy} className="space-y-4">
-        <legend className="font-semibold">{draft.id ? "Edit AMC contract" : "New AMC contract"}</legend>
+        <legend className="font-semibold">Edit AMC contract</legend>
         <CustomerLookup required disabled={!!draft.id} value={draft.customerId}
           onChange={customerId => { setDraft({ ...draft, customerId, assetIds: [] }); setDevices([]); }}/>
         <div className="grid gap-3 md:grid-cols-2">

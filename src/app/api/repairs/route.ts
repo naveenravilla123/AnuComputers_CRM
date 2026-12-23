@@ -1,5 +1,6 @@
+import { resolveAmcCaseSelection } from "@/lib/amc-object-intake";
 import { isFullyCovered, previousServiceStep } from "@/lib/amc-policy";
-import { billableServiceSubtotal, captureCaseCoverage, readCaseCoverage } from "@/lib/amc-records";
+import { billableServiceSubtotal, captureCaseCoverage, readCaseCoverage, saveCaseCoverage } from "@/lib/amc-records";
 import { auditedSalesWrite, recordAuditActor } from "@/lib/sales-audit";
 import {accessibleJobIds,canAccessServiceCase} from "@/lib/record-sharing";
 import {saveNewCustomValues} from "@/lib/new-custom-values";
@@ -43,6 +44,10 @@ export async function POST(r:NextRequest){
  if(r.headers.get("origin")!==r.nextUrl.origin)return fail("Invalid origin",403);
  try{
   const x=await r.json();
+  const amcSelection=Boolean(x.amcId||x.amcDeviceId);
+  if(amcSelection&&(x.action!=="create"||x.assetId||
+   typeof x.amcId!=="string"||typeof x.amcDeviceId!=="string"||!x.amcId||!x.amcDeviceId))
+   return fail("Select both an AMC and its Device.");
   const requirements=x.action==="create"
    ?[{object:"ServiceCase" as const,action:"CREATE" as const},{object:"Asset" as const,action:x.assetId?"READ" as const:"CREATE" as const},{object:"JobCard" as const,action:"CREATE" as const},{object:"Customer" as const,action:"READ" as const}]
    :x.action==="addTask"
@@ -61,6 +66,7 @@ export async function POST(r:NextRequest){
   const auth=await authorizeAll(r,requirements);
   if(!auth.allowed)return fail(auth.status===401?"Unauthorized":"Forbidden",auth.status);
   const staffUser=auth.access.kind==="staff"?auth.access.user:undefined;
+  if(staffUser&&amcSelection)return fail("Access to AMC custom records requires an administrator.",403);
   if(staffUser&&x.action==="addTask")return fail("Administrator access required",403);
   if(staffUser&&x.action!=="create"&&!await canAccessServiceCase(prisma,staffUser,String(x.id||"")))return fail("Forbidden: record access required",403);
   if(staffUser&&x.action==="create"){
@@ -85,9 +91,20 @@ export async function POST(r:NextRequest){
   const result=await auditedSalesWrite(auth.access,async tx=>{
 if(x.action==="create"){
  const brand=String(x.brand||"").trim(),issue=String(x.issue||"").trim(),customerId=String(x.customerId||"");
- if(!issue||issue.length>2000||!customerId||(!x.assetId&&!brand))throw Error("Customer, device and reported issue are required.");
+ if(!issue||issue.length>2000||!customerId||(!x.assetId&&!amcSelection&&!brand))throw Error("Customer, device and reported issue are required.");
  let asset;
- if(x.assetId){
+ const selected=amcSelection?await resolveAmcCaseSelection(tx,customerId,x.amcId,x.amcDeviceId):null;
+ if(selected){
+  asset=selected.asset;
+  if(!asset){
+   asset=await tx.asset.create({data:{
+    customerId,brand:"Unspecified brand",
+    serialNumber:selected.device.serialNumber,
+   }});
+   await saveNewCustomValues(tx,"Asset",asset.id,x.assetCustomValues);
+   await validateRecord(tx,"Asset",asset);
+  }
+ }else if(x.assetId){
   const scoped=staffUser?await accessibleJobIds(tx,staffUser):null;
   asset=await tx.asset.findFirst({where:{id:String(x.assetId),customerId,
    ...(scoped&&{cases:{some:{jobs:{some:{id:{in:scoped}}}}}})}});
@@ -104,7 +121,8 @@ if(x.action==="create"){
  }
  const serviceCase=await tx.serviceCase.create({data:{customerId,assetId:asset.id,issue,
   priority:["NORMAL","HIGH","URGENT"].includes(x.priority)?x.priority:"NORMAL",jobs:{create:{}}}});
- const coverage=await captureCaseCoverage(tx,serviceCase.id,customerId,asset.id,serviceCase.createdAt);
+ const coverage=selected?.coverage??await captureCaseCoverage(tx,serviceCase.id,customerId,asset.id,serviceCase.createdAt);
+ if(selected)await saveCaseCoverage(tx,serviceCase.id,selected.coverage);
  if(typeof x.expectedContractId==="string"&&(coverage?.contractId??"")!==x.expectedContractId){
   throw Error("AMC coverage changed. Refresh the device list before creating this case.");
  }
@@ -154,4 +172,4 @@ if(x.action==="returnStep"){
 }
 if(x.action!=="advance"||!next[c.status])throw new Error("Invalid repair transition");const autoApprove=c.status==="DIAGNOSIS"&&isFullyCovered(coverage);
 const status=autoApprove?"APPROVED":next[c.status];if((status==="AWAITING_APPROVAL"||autoApprove)&&(!job.diagnosis?.trim()||c.estimate===null))throw new Error("Diagnosis and estimate required");if(status==="REPAIR"&&(!job.technicianId||!await tx.staff.findFirst({where:{id:job.technicianId,active:true,role:"TECHNICIAN"}})))throw new Error("Active technician required");if(status==="APPROVED"&&!autoApprove&&x.confirmApproval!==true)throw new Error("Confirm customer approval");const changed=await tx.serviceCase.updateMany({where:{id:c.id,status:c.status},data:{status,...(status==="APPROVED"?{approvedAt:new Date()}:{})}});if(changed.count!==1)throw new Error("Repair already changed");await validateRecord(tx,"ServiceCase",await tx.serviceCase.findUniqueOrThrow({where:{id:c.id}}));await tx.jobCard.updateMany({where:{caseId:c.id},data:{status,...(status==="DELIVERED"?{deliveredAt:new Date()}:{})}});await tx.auditLog.create({data:{action:"REPAIR_"+status,entity:"ServiceCase",entityId:c.id,actorId:recordAuditActor(auth.access),before:{status:c.status},after:{status,autoApprovedByCoverage:autoApprove}}});return {status}
-},{isolationLevel:"Serializable"});const safeResult=staffUser?(x.action==="part"?(result&&typeof result==="object"&&"id" in result?{id:result.id}:result):filterStaffRecord(staffUser,x.action==="invoice"?"Invoice":"ServiceCase",result)):result;return NextResponse.json(safeResult)}catch(e){return fail(e instanceof Error&&((/^(Validation:|Invalid value:|Unknown field:)| is required$/.test(e.message))||["Invalid amount","Customer, device and reported issue are required.","Select a device assigned to this customer.","This serial number is already registered. Select the existing device.","An open case without a repair task is required.","AMC coverage changed. Refresh the device list before creating this case.","Closed cases cannot be edited.","Enter a reported issue and valid priority.","Estimate must include the applicable visit and labour charges.","This AMC service has no billable charges.","Record access required","Job missing","Diagnosis locked after approval","Invalid technician","Parts require approved repair","Invalid quantity","Invalid request reference","Insufficient available stock","Ready unbilled repair required","Invalid tax rate","Invalid repair transition","This case cannot return to an earlier step.","Diagnosis and estimate required","Active technician required","Confirm customer approval","Repair already changed","Field edit permission required"].includes(e.message))?e.message:"Repair operation failed. Check records or retry.",e instanceof Error&&["Field edit permission required","Record access required"].includes(e.message)?403:409)}}
+},{isolationLevel:"Serializable"});const safeResult=staffUser?(x.action==="part"?(result&&typeof result==="object"&&"id" in result?{id:result.id}:result):filterStaffRecord(staffUser,x.action==="invoice"?"Invoice":"ServiceCase",result)):result;return NextResponse.json(safeResult)}catch(e){return fail(e instanceof Error&&((/^(Validation:|Invalid value:|Unknown field:)| is required$/.test(e.message))||["Invalid amount","Customer, device and reported issue are required.","Select a device assigned to this customer.","Select an AMC that belongs to this customer.","Select a device linked to this AMC.","Select an active AMC with valid coverage dates and visit fee.","Enter the PC serial number on the Device record before creating a case.","More than one registered asset has this serial number. Resolve the duplicate before creating a case.","This serial number is already registered. Select the existing device.","An open case without a repair task is required.","AMC coverage changed. Refresh the device list before creating this case.","Closed cases cannot be edited.","Enter a reported issue and valid priority.","Estimate must include the applicable visit and labour charges.","This AMC service has no billable charges.","Record access required","Job missing","Diagnosis locked after approval","Invalid technician","Parts require approved repair","Invalid quantity","Invalid request reference","Insufficient available stock","Ready unbilled repair required","Invalid tax rate","Invalid repair transition","This case cannot return to an earlier step.","Diagnosis and estimate required","Active technician required","Confirm customer approval","Repair already changed","Field edit permission required"].includes(e.message))?e.message:"Repair operation failed. Check records or retry.",e instanceof Error&&["Field edit permission required","Record access required"].includes(e.message)?403:409)}}

@@ -23,8 +23,12 @@ export async function readCaseCoverage(db: Prisma.TransactionClient, ids: string
 
 export async function captureCaseCoverage(db: Prisma.TransactionClient, caseId: string, customerId: string, assetId: string, createdAt: Date) {
   const coverage = activeCoverage(await amcContracts(db, customerId), assetId, serviceDate(createdAt));
-  if (coverage) await db.businessSetting.create({ data: { key: coveragePrefix + caseId, value: coverage } });
+  if (coverage) await saveCaseCoverage(db, caseId, coverage);
   return coverage;
+}
+
+export async function saveCaseCoverage(db: Prisma.TransactionClient, caseId: string, coverage: Coverage) {
+  await db.businessSetting.create({ data: { key: coveragePrefix + caseId, value: coverage } });
 }
 
 type TaskCharges = { laborCost: Prisma.Decimal; parts: { cost: Prisma.Decimal; qty: number }[] };

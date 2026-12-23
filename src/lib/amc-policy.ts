@@ -1,5 +1,8 @@
 export type Coverage = {
   contractId: string;
+  source?: "amcObject";
+  deviceId?: string;
+  deviceLabel?: string;
   contractName: string;
   startDate: string;
   endDate: string;

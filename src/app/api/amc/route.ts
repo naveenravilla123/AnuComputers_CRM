@@ -1,3 +1,4 @@
+import { customerAmcDevices, customerAmcOptions } from "@/lib/amc-object-intake";
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -37,16 +38,23 @@ export async function GET(request: NextRequest) {
       const customers = await prisma.customer.findMany({ where: { id: { in: [...new Set(contracts.map(row => row.customerId))] } }, select: { id: true, name: true } });
       return NextResponse.json({ contracts, customers }, { headers });
     }
+    const amcId = request.nextUrl.searchParams.get("amcId");
+    if (amcId !== null) {
+      if (staff) return fail("Access to AMC custom records requires an administrator.", 403);
+      const result = await customerAmcDevices(prisma, customerId, amcId);
+      return result ? NextResponse.json(result, { headers }) : fail("AMC was not found for this customer.", 404);
+    }
     const jobIds = staff ? await accessibleJobIds(prisma, staff) : null;
-    const [assets, contracts] = await Promise.all([
+    const [assets, contracts, amcs] = await Promise.all([
       prisma.asset.findMany({
         where: { customerId, ...(jobIds && { cases: { some: { jobs: { some: { id: { in: jobIds } } } } } }) },
         select: { id: true, brand: true, model: true, serialNumber: true }, orderBy: [{ brand: "asc" }, { model: "asc" }, { id: "asc" }],
       }),
       amcContracts(prisma, customerId),
+      staff ? [] : customerAmcOptions(prisma, customerId),
     ]);
     const canReadTerms = !staff || canReadStaffFields(staff, [["ServiceCase", "estimate"]]);
-    return NextResponse.json({ assets: assets.map(asset => {
+    return NextResponse.json({ amcs, assets: assets.map(asset => {
       const coverage = activeCoverage(contracts, asset.id);
       return { ...asset, covered: Boolean(coverage), coverage: canReadTerms ? coverage : null };
     }) }, { headers });
@@ -92,7 +100,8 @@ export async function POST(request: NextRequest) {
       }, { isolationLevel: "Serializable" });
       return NextResponse.json(invoice, { headers });
     }
-    const id = clean(input.id) || crypto.randomUUID();
+    const id = clean(input.id);
+    if (!id) return fail("Create the AMC in the existing AMC workspace.", 400);
     const customerId = clean(input.customerId);
     const name = clean(input.name);
     const startDate = clean(input.startDate);

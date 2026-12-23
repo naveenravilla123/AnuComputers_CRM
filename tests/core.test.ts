@@ -265,3 +265,17 @@ test("AMC invoices include only uncovered labour, parts and the applicable visit
  assert.equal(billableServiceSubtotal(tasks,coverage).toString(),"290");
  assert.equal(billableServiceSubtotal(tasks,{...coverage,coversParts:true,visitFee:"0"}).toString(),"0");
 });
+
+test("the existing AMC metadata maps the browser-created fields into service coverage", async () => {
+ const { configuredAmc } = await import("../src/lib/amc-object-intake");
+ const row={key:"custom.record.amc__c.amc-id",value:{name:"AMC exact fields",values:{
+  customer_name__c:"customer-id",coverage_start_date__c:"2026-01-01",coverage_end_date__c:"2026-12-31",
+  labour_included__c:true,parts_included__c:false,annual_fee__c:5000,service_visit_fee__c:25,
+ }}};
+ const option=configuredAmc(row,"2026-12-31");
+ assert.equal(option.status,"Active");
+ assert.deepEqual(option.coverage,{contractId:"amc-id",contractName:"AMC exact fields",source:"amcObject",
+  startDate:"2026-01-01",endDate:"2026-12-31",visitFee:"25",coversLabour:true,coversParts:false});
+ assert.equal(configuredAmc(row,"2027-01-01").status,"Expired");
+ assert.equal(configuredAmc({ ...row, value:{ ...row.value, values:{ customer_name__c:"customer-id" } } },"2026-12-31").status,"Setup required");
+});
