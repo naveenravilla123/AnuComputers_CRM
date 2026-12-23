@@ -32,7 +32,7 @@ export default function Login(){
         try{
           const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});
           const x=await r.json();
-          if(r.ok)window.location.replace("/");
+          if(r.ok)window.location.replace(x.redirect === "/staff" ? "/staff" : "/");
           else setError(x.error||"Sign in failed");
         }catch{setError("Connection unavailable");}
         finally{setBusy(false);}

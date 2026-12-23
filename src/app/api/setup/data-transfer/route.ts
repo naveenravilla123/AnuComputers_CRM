@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { validSession } from "@/lib/session";
+import { adminSessionAccess } from "@/lib/session";
 import { isStaffWorkspaceRequest } from "@/lib/staff-request-context";
-import { auditedSalesWrite } from "@/lib/sales-audit";
+import { auditedSalesWrite, recordAuditActor } from "@/lib/sales-audit";
 import { csvSizeLimit, encodeCsv, parseCsv } from "@/lib/crm-csv";
 import { exportLimit, exportTransferRows, importTransferRows, transferObjects, transferSchema } from "@/lib/record-transfer";
 
@@ -11,7 +11,7 @@ const headers = { "Cache-Control": "private, no-store" };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status, headers });
 
 function isAdmin(request: NextRequest) {
-  return !isStaffWorkspaceRequest(request) && validSession(request.cookies.get("anu_session")?.value);
+  return isStaffWorkspaceRequest(request) ? null : adminSessionAccess(request.cookies.get("anu_session")?.value);
 }
 
 export async function GET(request: NextRequest) {
@@ -66,7 +66,8 @@ class RollbackImport extends Error {
 }
 
 export async function POST(request: NextRequest) {
-  if (!await isAdmin(request)) return fail("Admin access required.", 403);
+  const admin = await isAdmin(request);
+  if (!admin) return fail("Admin access required.", 403);
   if (request.headers.get("origin") !== request.nextUrl.origin) return fail("Invalid origin.", 403);
   const entity = request.nextUrl.searchParams.get("entity") ?? "";
   const mode = request.nextUrl.searchParams.get("mode");
@@ -79,13 +80,13 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await auditedSalesWrite({ kind: "admin", user: null }, async tx => {
+    const result = await auditedSalesWrite(admin, async tx => {
       const schema = await transferSchema(tx, entity);
       if (!schema) return null;
-      const prepared = await importTransferRows(tx, schema, lines);
+      const prepared = await importTransferRows(tx, schema, lines, recordAuditActor(admin));
       // Preview checks the same database constraints as import, then rolls back every row.
       if (mode === "preview" || prepared.issues.length) throw new RollbackImport(prepared);
-      await tx.auditLog.create({ data: { action: "CSV_IMPORT", entity, entityId: entity, after: { count: prepared.valid } } });
+      await tx.auditLog.create({ data: { action: "CSV_IMPORT", entity, entityId: entity, actorId: recordAuditActor(admin), after: { count: prepared.valid } } });
       return { ...prepared, imported: prepared.valid };
     }, { isolationLevel: "Serializable", timeout: 20000 });
     return result ? NextResponse.json(result, { headers }) : fail("Unknown object.", 404);

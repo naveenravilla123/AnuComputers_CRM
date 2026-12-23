@@ -1,3 +1,4 @@
+import { recordAuditActor } from "@/lib/sales-audit";
 import { customRecordName, recordNumberKey } from "@/lib/custom-record-name";
 import { defaultRecordName, parseRecordName } from "@/lib/record-name";
 import { addFieldToDefaultLayouts } from "@/lib/default-layout-fields";
@@ -9,7 +10,7 @@ import { resolveRecordAudits } from "@/lib/record-audit-details";
 import { effectiveLayout } from "@/lib/effective-layout";
 import { defaultCustomLayout, type CustomLayoutDefinition } from "@/lib/custom-object-layout";
 import { validateRules } from "@/lib/metadata-runtime";
-import { validSession } from "@/lib/session";
+import { adminSessionAccess, validSession } from "@/lib/session";
 
 import { customObjectStandardFields, customRecordAudit, parseObjectFields, validateObjectValues,
   validObjectKey as validKey, type ObjectField as Field } from "@/lib/custom-object-fields";
@@ -68,7 +69,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!await signedIn(request)) return fail("Unauthorized", 401);
+  const admin = await adminSessionAccess(request.cookies.get("anu_session")?.value);
+  if (!admin) return fail("Unauthorized", 401);
   if (request.headers.get("origin") !== request.nextUrl.origin) return fail("Invalid origin", 403);
   try {
     const input = await request.json();
@@ -78,7 +80,7 @@ export async function POST(request: NextRequest) {
     const object = input.object;
     const name = typeof input.name === "string" ? input.name.trim() : "";
     const definitionKey = definitionPrefix + object;
-    const actorId = process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase() || "Administrator";
+    const actorId = recordAuditActor(admin);
 
     const write = () => prisma.$transaction(async tx => {
       const definition = await tx.businessSetting.findUnique({ where: { key: definitionKey } });

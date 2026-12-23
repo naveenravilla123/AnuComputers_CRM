@@ -120,6 +120,7 @@ export default function StaffPortal(){
       if(!response.ok)throw Error(result.error||"Unable to authenticate");
       setPassword("");
       if(action==="logout"){setUser(null);setJobs([])}
+      else if(result.redirect==="/")window.location.replace("/");
       else await load();
     }catch(cause){setError(cause instanceof Error?cause.message:"Request failed")}
     finally{setBusy(false)}

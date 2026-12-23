@@ -1,7 +1,8 @@
+import { bootstrapAdministratorId, bootstrapAdministratorName, systemAdministratorLabel, systemAdministratorProfile } from "@/lib/admin-profile";
 import { adminAuditNameKey } from "@/lib/record-audit-details";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { validSession } from "@/lib/session";
+import { adminSessionAccess } from "@/lib/session";
 import { hashStaffPassword } from "@/lib/staff-password";
 import { staffAttemptKey } from "@/lib/staff-signin-attempt";
 import { staffRoles } from "@/lib/permissions";
@@ -15,9 +16,8 @@ const fail = (error: string, status = 400) => NextResponse.json({ error }, { sta
 const profilePrefix = "setup.customProfile.";
 const assignmentPrefix = "setup.staffProfile.";
 const permissionPrefix = "setup.permissionSet.";
-const adminAccess = { kind: "admin", user: null } as const;
-const signedIn = (request: NextRequest) => !isStaffWorkspaceRequest(request) &&
-  validSession(request.cookies.get("anu_session")?.value);
+const signedIn = (request: NextRequest) => isStaffWorkspaceRequest(request) ? null :
+  adminSessionAccess(request.cookies.get("anu_session")?.value);
 
 type PermissionSet = { name: string; permissions: string[]; staffIds: string[] };
 const includesStaff = (set: PermissionSet, id: string) => Array.isArray(set.staffIds) && set.staffIds.includes(id);
@@ -38,15 +38,21 @@ export async function GET(request: NextRequest) {
       id: row.key.slice(profilePrefix.length), ...(row.value as { name: string; role: string }),
     }));
     const sets = settings.filter(row => row.key.startsWith(permissionPrefix));
+    const adminEmail = process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase();
+    const adminAuditName = bootstrapAdministratorName(settings.find(row => row.key === adminAuditNameKey)?.value, adminEmail);
+    const bootstrap = adminEmail ? [{
+      id: bootstrapAdministratorId, name: adminAuditName, email: adminEmail, role: "ADMIN",
+      profileId: systemAdministratorProfile, active: true, provisioned: true, permissionSetIds: [], managedExternally: true,
+    }] : [];
     return NextResponse.json({
-      staff: staff.map(user => ({
+      staff: [...bootstrap, ...staff.map(user => ({
         ...user, provisioned: ids.has(user.id),
         profileId: settings.find(row => row.key === assignmentPrefix + user.id)?.value ?? null,
         permissionSetIds: sets.filter(row => includesStaff(row.value as PermissionSet, user.id))
           .map(row => row.key.slice(permissionPrefix.length)),
-      })),
-      profiles,
-      adminAuditName: settings.find(row => row.key === adminAuditNameKey)?.value ?? process.env.CRM_ADMIN_NAME ?? "",
+      }))],
+      profiles: [{ id: systemAdministratorProfile, name: systemAdministratorLabel, role: "ADMIN" }, ...profiles],
+      adminAuditName,
       permissionSets: sets.map(row => ({ id: row.key.slice(permissionPrefix.length), name: (row.value as PermissionSet).name })),
     }, { headers });
   } catch {
@@ -63,7 +69,8 @@ function userDetails(input: Record<string, unknown>) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!await signedIn(request)) return fail("Unauthorized", 401);
+  const adminAccess = await signedIn(request);
+  if (!adminAccess) return fail("Unauthorized", 401);
   if (request.headers.get("origin") !== request.nextUrl.origin) return fail("Invalid request origin", 403);
   try {
     const input = await request.json();
@@ -86,6 +93,7 @@ export async function POST(request: NextRequest) {
     const result = await auditedSalesWrite(adminAccess, async tx => {
       let user;
       let emailChanged = false;
+      let administratorChanged = false;
       if (action === "create") {
         const role = staffRoles.find(role => role === input.role);
         if (!role) throw Error("Invalid user role");
@@ -113,11 +121,13 @@ export async function POST(request: NextRequest) {
       if (action === "create" || action === "profile" || action === "edit" && input.profileId !== undefined) {
         const key = assignmentPrefix + user.id;
         const profileId = input.profileId;
+        const prior = await tx.businessSetting.findUnique({ where: { key } });
+        administratorChanged = (prior?.value === systemAdministratorProfile) !== (profileId === systemAdministratorProfile);
         if (profileId == null || profileId === "") await tx.businessSetting.deleteMany({ where: { key } });
         else {
           if (typeof profileId !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(profileId)) throw Error("Invalid profile assignment");
           const profile = await tx.businessSetting.findUnique({ where: { key: profilePrefix + profileId } });
-          if ((profile?.value as { role?: string } | undefined)?.role !== user.role) throw Error("Profile must match the user role");
+          if (profileId !== systemAdministratorProfile && (profile?.value as { role?: string } | undefined)?.role !== user.role) throw Error("Profile must match the user role");
           await tx.businessSetting.upsert({ where: { key }, create: { key, value: profileId }, update: { value: profileId } });
         }
       }
@@ -144,7 +154,7 @@ export async function POST(request: NextRequest) {
         await tx.businessSetting.upsert({ where: { key }, create: { key, value: credentials }, update: { value: credentials } });
         await tx.businessSetting.deleteMany({ where: { key: staffAttemptKey(user.email) } });
       }
-      if (action === "reset" || action === "disable" || emailChanged) {
+      if (action === "reset" || action === "disable" || emailChanged || administratorChanged) {
         await tx.businessSetting.deleteMany({ where: { key: { startsWith: "auth.session." }, value: { path: ["id"], equals: user.id } } });
       }
       await tx.auditLog.create({ data: {

@@ -18,7 +18,7 @@ const metadata = load("src/lib/setup-metadata.ts");
 const catalog = load("src/lib/record-pages.ts", () => metadata);
 const recordLayout = load("src/lib/record-layout.ts");
 const fieldAccess = load("src/lib/staff-field-access.ts");
-const auditDetails = load("src/lib/record-audit-details.ts");
+const auditDetails = load("src/lib/record-audit-details.ts", () => load("src/lib/admin-profile.ts"));
 
 const customFields = load("src/lib/custom-object-fields.ts", name => {
   if (name === "./object-manager-catalog") return load("src/lib/object-manager-catalog.ts");

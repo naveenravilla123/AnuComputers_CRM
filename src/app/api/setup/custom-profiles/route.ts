@@ -1,3 +1,4 @@
+import { systemAdministratorProfile } from "@/lib/admin-profile";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validSession } from "@/lib/session";
@@ -66,7 +67,7 @@ export async function POST(request: NextRequest) {
       }
       if (input.action === "save") {
         const { id, name, role } = input;
-        if (!validId(id) || typeof name !== "string" || !name.trim() || name.length > 100 ||
+        if (!validId(id) || id === systemAdministratorProfile || typeof name !== "string" || !name.trim() || name.length > 100 ||
             !staffRoles.some(value => value === role)) throw Error("Invalid profile");
         const key = prefix + id;
         const existing = await tx.businessSetting.findUnique({ where: { key } });
@@ -96,6 +97,8 @@ export async function POST(request: NextRequest) {
       const staff = await tx.staff.findUnique({ where: { id: input.staffId } });
       if (!staff?.active) throw Error("Active staff member required");
       const key = assignment + staff.id;
+      const prior = await tx.businessSetting.findUnique({ where: { key } });
+      if (prior?.value === systemAdministratorProfile) throw Error("Change administrator assignments in User Management");
       if (input.profileId === null) {
         await tx.businessSetting.deleteMany({ where: { key } });
       } else {
@@ -112,7 +115,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const messages = ["Invalid profile", "Invalid permissions", "A profile cannot change its base role",
       "Profile key already exists", "Invalid field permissions", "Field edit access requires read access",
-      "Invalid assignment", "Active staff member required", "Profile must match the staff role"];
+      "Change administrator assignments in User Management", "Invalid assignment", "Active staff member required", "Profile must match the staff role"];
     return fail(error instanceof Error && messages.includes(error.message) ? error.message : "Unable to save profile configuration", 409);
   }
 }

@@ -1,14 +1,14 @@
 import type { NextRequest } from "next/server";
 import { authorized } from "./api-auth";
 import { getStaffSession } from "./staff-session";
-import { validSession } from "./session";
+import { adminSessionAccess, type AdminAccess } from "./session";
 import type { permissionObjects, permissionActions } from "./permissions";
 import {isStaffWorkspaceRequest} from "./staff-request-context";
 
 export type StaffRequestUser = NonNullable<Awaited<ReturnType<typeof getStaffSession>>>;
 
 export type RequestAccess =
-  | { allowed: true; access: { kind: "admin"; user: null } | { kind: "staff"; user: StaffRequestUser } }
+  | { allowed: true; access: AdminAccess | { kind: "staff"; user: StaffRequestUser } }
   | { allowed: false; status: 401 | 403 };
 
 export async function authorizeAll(
@@ -24,9 +24,9 @@ export async function authorizeAll(
     return { allowed: true, access: { kind: "staff", user: staff } };
   }
 
-  if (authorized(request) || await validSession(request.cookies.get("anu_session")?.value)) {
-    return { allowed: true, access: { kind: "admin", user: null } };
-  }
+  const admin = await adminSessionAccess(request.cookies.get("anu_session")?.value);
+  if (admin) return { allowed: true, access: admin };
+  if (authorized(request)) return { allowed: true, access: { kind: "admin", user: null } };
   const staff = await getStaffSession(request.cookies.get("anu_staff_session")?.value);
   if (!staff) return { allowed: false, status: 401 };
   if (requirements.some(({ object, action }) => !staff.permissions.includes(object + ":" + action))) {

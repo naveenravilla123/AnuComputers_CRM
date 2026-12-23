@@ -63,7 +63,7 @@ export default function CustomProfiles() {
   };
   function clone(source: Access) {
     setError("");
-    setDraft({ ...source, id: "", role: source.role || data?.roleProfiles[0]?.id || "", name: "", mode: "clone" });
+    setDraft({ ...source, ...(!source.role && { permissions: [], fieldPermissions: [] }), id: "", role: source.role || data?.roleProfiles[0]?.id || "", name: "", mode: "clone" });
   }
 
   return <section className="space-y-4 rounded-xl border bg-white p-4 sm:p-5">
@@ -71,7 +71,7 @@ export default function CustomProfiles() {
     {notice && <p role="status" className="text-green-700">{notice}</p>}
     {draft ? <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(); }}>
       <h3 className="text-lg font-semibold">{draft.mode === "clone" ? "Clone profile" : draft.mode === "new" ? "New custom profile" : draft.name}</h3>
-      {draft.mode === "admin" && <p className="text-sm text-slate-600">The built-in administrator can access all records and CRM Setup. Clones can be assigned to staff with selected record permissions.</p>}
+      {draft.mode === "admin" && <p className="text-sm text-slate-600">The built-in administrator can access all records and CRM Setup. To give staff selected permissions, clone this profile and configure its object and field access.</p>}
       {(draft.mode === "clone" || draft.mode === "new" || draft.mode === "custom") && <div className="grid gap-3 sm:grid-cols-2">
         <label>Profile name<input required maxLength={100} className={field} value={draft.name}
           onChange={event=>setDraft({ ...draft, name: event.target.value })}/></label>

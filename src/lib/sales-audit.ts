@@ -8,7 +8,7 @@ type AuditAccess = Extract<RequestAccess, { allowed: true }>["access"];
 export function recordAuditActor(access: AuditAccess) {
   return access.kind === "staff"
     ? "staff:" + access.user.id
-    : process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase() || "Administrator";
+    : access.actorId ?? process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase() ?? "Administrator";
 }
 
 export async function setRecordAuditActor(tx: Prisma.TransactionClient, access: AuditAccess) {

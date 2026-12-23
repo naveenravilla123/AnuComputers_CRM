@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
-export const adminAuditNameKey = "setup.adminAuditName";
+import { adminAuditNameKey, bootstrapAdministratorName } from "./admin-profile";
+export { adminAuditNameKey };
 
 const legacyProfiles = new Set(["admin", "system administrator", "sales", "technician", "inventory", "finance"]);
 const actorFields = ["createdBy", "lastModifiedBy", "owner"] as const;
@@ -24,7 +25,7 @@ export async function resolveRecordAudits(
   const isAdmin = (actor: string) => actor === "administrator" || actor === "system administrator" || actor === adminEmail;
   const storedAdminName = [...actors].some(actor => isAdmin(actor.toLowerCase()))
     ? (await db.businessSetting.findUnique({ where: { key: adminAuditNameKey } }))?.value : undefined;
-  const adminName = typeof storedAdminName === "string" && storedAdminName.trim() ? storedAdminName.trim() : process.env.CRM_ADMIN_NAME?.trim();
+  const adminName = bootstrapAdministratorName(storedAdminName, adminEmail);
   const users = staffIds.length || emails.length ? await db.staff.findMany({
     where: { OR: [
       ...(staffIds.length ? [{ id: { in: staffIds } }] : []),
@@ -42,7 +43,7 @@ export async function resolveRecordAudits(
       if (typeof value !== "string") continue;
       const actor = value.toLowerCase();
       if (isAdmin(actor)) {
-        record[field] = adminName || names.get(actor) || "Administrator";
+        record[field] = adminName;
       } else if (names.has(value) || value.startsWith("staff:") || value.includes("@") || staffIds.includes(value) ||
         legacyProfiles.has(actor) || actor.startsWith("profile.") || actor.startsWith("custom.")) {
         record[field] = names.get(value) || names.get(actor) || "Unknown user";

@@ -180,7 +180,7 @@ function rowError(error: unknown) {
   throw error;
 }
 
-export async function importTransferRows(db: Db, schema: Schema, lines: CsvRow[]) {
+export async function importTransferRows(db: Db, schema: Schema, lines: CsvRow[], actor: string) {
   const [header, ...records] = lines;
   if (!header || !records.length) throw Error("The CSV needs a header and at least one data row.");
   const headers = parseHeaders(schema, header);
@@ -193,7 +193,6 @@ export async function importTransferRows(db: Db, schema: Schema, lines: CsvRow[]
   const existing = duplicateEntity === "Customer" ? await db.customer.findMany({ select: { name: true, phone: true } })
     : duplicateEntity === "Lead" ? await db.lead.findMany({ select: { name: true, phone: true, interest: true } }) : [];
   const duplicates = new Set(duplicateEntity ? existing.map(row => duplicateKey(duplicateEntity, row)) : []);
-  const actor = process.env.CRM_ADMIN_EMAIL?.trim().toLowerCase() || "Administrator";
   const issues: { line: number; message: string }[] = [];
   for (const { line, cells } of records) {
     await db.$executeRaw`SAVEPOINT anu_csv_row`;

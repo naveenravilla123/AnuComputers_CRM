@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { systemAdministratorProfile } from "@/lib/admin-profile";
 
-type Staff = { id:string; name:string; email:string; role:string; active:boolean; provisioned:boolean; profileId:string | null; permissionSetIds:string[] };
+type Staff = { id:string; name:string; email:string; role:string; active:boolean; provisioned:boolean; profileId:string | null; permissionSetIds:string[]; managedExternally?:boolean };
 type Profile = { id:string; name:string; role:string };
 const roles = ["SALES", "TECHNICIAN", "INVENTORY", "FINANCE"];
 const blank = { name:"", email:"", role:"SALES", profileId:"", password:"", permissionSetIds:[] as string[] };
@@ -11,6 +12,7 @@ const secondary = "rounded-lg border px-3 py-2";
 
 export default function StaffAccounts() {
   const [adminAuditName, setAdminAuditName] = useState("");
+  const [editingBootstrap, setEditingBootstrap] = useState(false);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [permissionSets, setPermissionSets] = useState<{id:string;name:string}[]>([]);
@@ -56,6 +58,7 @@ export default function StaffAccounts() {
       setForm(blank);
       setCreating(false);
       setEditingId("");
+      setEditingBootstrap(false);
       setEditing(undefined);
       setNotice(body.action === "reset" ? "Password reset. The user can sign in with the new password." : "User account saved.");
       setRevision(value=>value+1);
@@ -70,7 +73,7 @@ export default function StaffAccounts() {
 
   function profileOptions(role: string) {
     return <><option value="">{role[0] + role.slice(1).toLowerCase()} (Standard)</option>
-      {profiles.filter(profile=>profile.role===role).map(profile=><option key={profile.id} value={profile.id}>{profile.name}</option>)}</>;
+      {profiles.filter(profile=>profile.role===role || profile.id===systemAdministratorProfile).map(profile=><option key={profile.id} value={profile.id}>{profile.name}</option>)}</>;
   }
 
   return <section className="space-y-4 rounded-xl border bg-white p-4 sm:p-5">
@@ -81,17 +84,15 @@ export default function StaffAccounts() {
       {!creating && <button type="button" className="setup-primary" disabled={!loaded || busy}
         onClick={()=>{setEditing(undefined);setEditingId("");setForm(blank);setCreating(true);}}>New user</button>}
     </div>
-    <details className="rounded border p-3">
-      <summary className="cursor-pointer font-medium">Administrator display name</summary>
-      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event=>{
-        event.preventDefault();void save({ action:"adminDisplayName",name:adminAuditName });
-      }}>
-        <label>Name shown in audit fields<input className={field} required maxLength={150} value={adminAuditName}
-          onChange={event=>setAdminAuditName(event.target.value)}/></label>
-        <button className={secondary} disabled={busy || !loaded}>Save name</button>
-      </form>
-    </details>
-    <p className="text-sm text-slate-600">Staff sign in at <a className="text-indigo-700 underline" href="/staff">/staff</a>.</p>
+    {editingBootstrap && <form className="flex flex-wrap items-end gap-2 rounded border p-3" onSubmit={event=>{
+      event.preventDefault();void save({ action:"adminDisplayName",name:adminAuditName });
+    }}>
+      <label>Administrator full name<input className={field} required maxLength={150} value={adminAuditName}
+        onChange={event=>setAdminAuditName(event.target.value)}/></label>
+      <button className={secondary} disabled={busy || !loaded}>Save name</button>
+      <button type="button" className={secondary} onClick={()=>setEditingBootstrap(false)}>Cancel</button>
+    </form>}
+    <p className="text-sm text-slate-600">Users sign in at <a className="text-indigo-700 underline" href="/login">/login</a>. The assigned profile determines workspace access.</p>
     {creating && <form className="space-y-4 rounded-xl border bg-slate-50 p-4" onSubmit={event=>{event.preventDefault();void save({action:editingId?"edit":"create",id:editingId,...form});}}>
       <h4 className="font-semibold">{editingId ? "Edit user" : "New user"}</h4>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
@@ -135,9 +136,11 @@ export default function StaffAccounts() {
         <td className="p-3">{profiles.find(profile=>profile.id===user.profileId)?.name ?? user.role[0] + user.role.slice(1).toLowerCase() + " (Standard)"}</td>
         <td className="p-3">{permissionSets.filter(set => user.permissionSetIds.includes(set.id)).map(set => set.name).join(", ") || "—"}</td>
         <td className="p-3">{user.active ? "Active" : "Inactive"}{!user.provisioned && <div className="text-slate-500">Needs password</div>}</td>
-        <td className="p-3">{roles.includes(user.role) && <div className="flex flex-wrap gap-3 text-indigo-700">
+        <td className="p-3">{user.managedExternally && <button type="button" className="text-indigo-700"
+          onClick={()=>{setCreating(false);setEditing(undefined);setEditingBootstrap(true);}}>Edit name</button>}
+        {roles.includes(user.role) && <div className="flex flex-wrap gap-3 text-indigo-700">
           <button type="button" disabled={busy} onClick={()=>{
-            setEditing(undefined);setEditingId(user.id);setCreating(true);
+            setEditing(undefined);setEditingBootstrap(false);setEditingId(user.id);setCreating(true);
             setForm({ name:user.name,email:user.email,role:user.role,profileId:user.profileId??"",password:"",permissionSetIds:user.permissionSetIds });
           }}>Edit</button>
           <button type="button" disabled={busy} onClick={()=>{setCreating(false);setEditing({id:user.id,value:""});}}>{user.provisioned?"Reset password":"Set password"}</button>

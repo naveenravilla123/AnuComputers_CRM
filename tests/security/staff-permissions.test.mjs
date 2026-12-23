@@ -66,6 +66,7 @@ test("effective permissions use the assigned profile and only assigned permissio
     }));
     const prisma = {
       staff: {findUnique: async () => ({id: "staff", role, active: true})},
+      customField: {findMany: async () => []},
       businessSetting: {
         findUnique: async ({where}) => settings.has(where.key) ? {value: settings.get(where.key)} : null,
         findMany: async ({where}) => [...settings].filter(([key]) => key.startsWith(where.key.startsWith))
@@ -78,6 +79,8 @@ test("effective permissions use the assigned profile and only assigned permissio
     }).outputText;
     const initialize = runInThisContext(`(function(exports, require) {${source}\n})`);
     initialize(exports, name => {
+      if (name === "./admin-profile") return { systemAdministratorProfile: "system-administrator" };
+      if (name === "./setup-metadata") return { recordLayoutFields: () => [{key:"name"}] };
       assert.equal(name, "@/lib/prisma");
       return {prisma};
     });
@@ -85,6 +88,11 @@ test("effective permissions use the assigned profile and only assigned permissio
     const custom = await exports.resolveStaffPermissions("staff");
     assert.deepEqual(custom.permissions, ["Customer:READ", "SalesOrder:READ"], role);
     assert.deepEqual(custom.fieldPermissions, ["Customer:name:READ", "SalesOrder:status:READ"], role);
+
+    settings.set("setup.staffProfile.staff", "system-administrator");
+    const administrator = await exports.resolveStaffPermissions("staff");
+    assert.equal(administrator.profileId, "system-administrator");
+    assert.ok(administrator.permissions.includes("Customer:DELETE"));
 
     settings.delete("setup.staffProfile.staff");
     const defaults = await exports.resolveStaffPermissions("staff");
@@ -109,4 +117,28 @@ test("branch availability preview checks staff field grants and preserves the re
   assert.match(route, /for\(const \[productId,qty\] of itemQuantities\(order.items\)\)/);
   assert.match(route, /stock.qty-stock.reserved<qty/);
   assert.match(read("src/components/live-orders.tsx"), /Insufficient stock at the selected branch/);
+});
+
+test("administrator session checks the current profile and preserves the individual actor", async () => {
+  const exports = {};
+  let staff = { id: "delegated-admin", profileId: "system-administrator" };
+  const source = ts.transpileModule(read("src/lib/session.ts"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const token = "a".repeat(64);
+  const envelope = "123.staff_" + token + ".signed";
+  const modules = {
+    "./prisma": { prisma: {} },
+    "./staff-session": { getStaffSession: async received => { assert.equal(received, token); return staff; } },
+    "./admin-profile": { systemAdministratorProfile: "system-administrator" },
+    "./signed-session": { validSignedSession: async received => received === envelope || received === "bootstrap" },
+  };
+  runInThisContext(`(function(exports, require) {${source}\n})`)(exports, name => modules[name]);
+  assert.deepEqual(await exports.adminSessionAccess(envelope), { kind: "admin", user: null, actorId: "staff:delegated-admin" });
+  assert.deepEqual(await exports.adminSessionAccess("bootstrap"), { kind: "admin", user: null });
+  staff = { ...staff, profileId: "custom.limited" };
+  assert.equal(await exports.validSession(envelope), false);
+  staff = null;
+  assert.equal(await exports.validSession(envelope), false);
+  assert.equal(await exports.validSession(token), false);
 });
