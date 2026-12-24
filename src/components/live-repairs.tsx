@@ -36,6 +36,18 @@ const c=data.cases.find(c=>c.id===selected),job=c?.jobs[0];
 const coveredOnly=isFullyCovered(c?.coverage);
 const nextStep=c?nextCaseStep(c.status,coveredOnly):null;
 const estimateEditable=!!c&&["RECEIVED","DIAGNOSIS","AWAITING_APPROVAL"].includes(c.status);
+const visitFee=Number(c?.coverage?.visitFee??0);
+const billableLabour=c?.coverage?.coversLabour?0:Number(details.laborCost);
+const minimumEstimate=((Math.round(visitFee*100)+Math.round(billableLabour*100))/100).toFixed(2);
+function changeLabour(laborCost:string){
+ setDetails(previous=>{
+  if(!c?.coverage||c.coverage.coversLabour)return {...previous,laborCost};
+  const nextMinimum=((Math.round(visitFee*100)+Math.round(Number(laborCost)*100))/100).toFixed(2);
+  const estimate=Number(previous.estimate)<=Number(minimumEstimate)||Number(previous.estimate)<Number(nextMinimum)
+   ?nextMinimum:previous.estimate;
+  return {...previous,laborCost,estimate};
+ });
+}
 const billable=c?.jobs.reduce((total,item)=>total+(c.coverage?.coversLabour?0:Number(item.laborCost))+
  (c.coverage?.coversParts?0:item.parts.reduce((sum,part)=>sum+Number(part.cost)*part.qty,0)),Number(c.coverage?.visitFee??0))??0;
 if(showAmc&&data.canManageAmc)return <section className="space-y-4"><button type="button" className="rounded border px-3 py-2" onClick={()=>{navigateModule("Service Cases");setRevision(value=>value+1)}}>← Service Cases</button><AmcContracts/></section>;
@@ -114,7 +126,17 @@ onClick={()=>submit({action:"addTask",id:c.id})}>Prepare case</button>} <button 
 {c.coverage&&<p>{c.coverage.contractName} · {c.coverage.coversLabour?"Labour included":"Labour billable"} · {c.coverage.coversParts?"Parts included":"Parts billable"} · Visit fee ₹{c.coverage.visitFee}</p>}
 {(!c.amcCovered||c.coverage)&&<p className="mt-1">Current billable subtotal ₹{billable.toFixed(2)}</p>}
 </section>
-<div className="grid grid-cols-2 gap-3"><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">{label("estimate","Saved estimate")}</p><p className="text-xl font-semibold">₹{c.estimate??"—"}</p></div><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Recorded labour</p><p className="text-xl font-semibold">₹{job.laborCost}</p></div></div><h3 className="font-semibold">Technician and estimate</h3>{estimateEditable?<form className="space-y-3" onSubmit={e=>{e.preventDefault();submit({action:"details",id:c.id,jobId:job.id,...details})}}><label>Technician<select className={field} value={details.technicianId} onChange={e=>setDetails({...details,technicianId:e.target.value})}><option value="">Unassigned</option>{data.technicians.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>{!data.technicians.length&&<p className="text-amber-700 text-sm">Register an active technician before starting repair.</p>}{(["diagnosis","laborCost","estimate"] as const).map(k=><label key={k} className="block text-sm">{({diagnosis:"Diagnosis",notes:"Notes",laborCost:"Labour charge (₹)",estimate:label("estimate","Customer estimate")+" (₹)"})[k]}<input className={field} type={k==="laborCost"||k==="estimate"?"number":"text"} min="0" step=".01" readOnly={coveredOnly&&k==="estimate"} value={coveredOnly&&k==="estimate"?"0":details[k]} onChange={e=>setDetails({...details,[k]:e.target.value})}/></label>)}<button disabled={busy} className={btn}>Save service details</button></form>:<p>Diagnosis: {job.diagnosis} · Estimate ₹{c.estimate} · Labour ₹{job.laborCost}</p>}{nextStep&&!estimateEditable&&!job.technicianId&&<form className="flex flex-wrap items-end gap-2 rounded border p-3" onSubmit={event=>{
+<div className="grid grid-cols-2 gap-3"><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">{label("estimate","Saved estimate")}</p><p className="text-xl font-semibold">₹{c.estimate??"—"}</p></div><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Recorded labour</p><p className="text-xl font-semibold">₹{job.laborCost}</p></div></div><h3 className="font-semibold">Technician and estimate</h3>{estimateEditable?<form className="space-y-3" onSubmit={e=>{e.preventDefault();submit({action:"details",id:c.id,jobId:job.id,...details})}}><label>Technician<select className={field} value={details.technicianId} onChange={e=>setDetails({...details,technicianId:e.target.value})}><option value="">Unassigned</option>{data.technicians.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>{!data.technicians.length&&<p className="text-amber-700 text-sm">Register an active technician before starting repair.</p>}<label className="block text-sm">Diagnosis<input className={field} value={details.diagnosis}
+ onChange={event=>setDetails({...details,diagnosis:event.target.value})}/></label>
+<label className="block text-sm">Labour charge (₹)<input className={field} type="number" min="0" step=".01"
+ value={details.laborCost} onChange={event=>changeLabour(event.target.value)}/></label>
+<label className="block text-sm">{label("estimate","Customer estimate")} (₹)<input className={field} type="number"
+ min={c.coverage?minimumEstimate:"0"} step=".01" readOnly={coveredOnly} required
+ aria-describedby={c.coverage?"amc-estimate-minimum":undefined} value={coveredOnly?"0":details.estimate}
+ onChange={event=>setDetails({...details,estimate:event.target.value})}/></label>
+{c.coverage&&<p id="amc-estimate-minimum" className="text-sm text-slate-600">
+ Minimum estimate ₹{minimumEstimate} (AMC visit fee ₹{visitFee.toFixed(2)} + billable labour ₹{billableLabour.toFixed(2)})
+</p>}<button disabled={busy} className={btn}>Save service details</button></form>:<p>Diagnosis: {job.diagnosis} · Estimate ₹{c.estimate} · Labour ₹{job.laborCost}</p>}{nextStep&&!estimateEditable&&!job.technicianId&&<form className="flex flex-wrap items-end gap-2 rounded border p-3" onSubmit={event=>{
  event.preventDefault();submit({action:"assignTechnician",id:c.id,jobId:job.id,technicianId:details.technicianId});
 }}>
 <label>Technician<select className={field} required value={details.technicianId}
