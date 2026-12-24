@@ -68,9 +68,5 @@ export async function resolveAmcCaseSelection(db: Db, customerId: string, amcId:
   if (!coverage) throw Error("Select an active AMC with valid coverage dates and visit fee.");
   const device = registeredDevice(child);
   if (!device.serialNumber) throw Error("Enter the PC serial number on the Device record before creating a case.");
-  const matches = await db.asset.findMany({
-    where: { customerId, serialNumber: { equals: device.serialNumber, mode: "insensitive" } }, take: 2,
-  });
-  if (matches.length > 1) throw Error("More than one registered asset has this serial number. Resolve the duplicate before creating a case.");
-  return { coverage: { ...coverage, deviceId: device.id, deviceLabel: [device.type, device.name].filter(Boolean).join(" · ") }, device, asset: matches[0] };
+  return { coverage: { ...coverage, deviceId: device.id, deviceLabel: [device.type, device.name].filter(Boolean).join(" · ") }, device };
 }

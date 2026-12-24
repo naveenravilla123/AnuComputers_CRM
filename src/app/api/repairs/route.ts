@@ -1,3 +1,4 @@
+import { newCaseWork, saveCaseWork, serviceWorkPrefix, type CaseDevice, type CaseWork } from "@/lib/service-case-work";
 import { bootstrapAdministratorId, bootstrapAdministratorName } from "@/lib/admin-profile";
 import { approvalPrefix, approverKey, mayApproveService, saveServiceApproval, type ServiceApproval } from "@/lib/service-approval";
 import { adminSessionAccess } from "@/lib/session";
@@ -6,7 +7,7 @@ import { resolveAmcCaseSelection } from "@/lib/amc-object-intake";
 import { isFullyCovered, nextCaseStep, previousServiceStep } from "@/lib/amc-policy";
 import { billableServiceSubtotal, captureCaseCoverage, readCaseCoverage, saveCaseCoverage } from "@/lib/amc-records";
 import { auditedSalesWrite, recordAuditActor } from "@/lib/sales-audit";
-import {accessibleJobIds,canAccessServiceCase} from "@/lib/record-sharing";
+import {accessibleJobIds,accessibleStandaloneCaseIds,canAccessServiceCase} from "@/lib/record-sharing";
 import {saveNewCustomValues} from "@/lib/new-custom-values";
 import {validateStandardOverrides} from "@/lib/standard-field-overrides";
 import {validateRecord} from "@/lib/record-validation";
@@ -14,7 +15,7 @@ import {NextRequest,NextResponse} from "next/server";
 import {Prisma} from "@prisma/client";
 import {prisma} from "@/lib/prisma";
 import {authorizeAll} from "@/lib/request-access";
-import {assertStaffFieldEdits,canReadStaffFields,filterStaffRecord,filterStaffResponse} from "@/lib/staff-field-access";
+import {assertStaffFieldEdits,canReadStaffField,canReadStaffFields,filterStaffRecord,filterStaffResponse} from "@/lib/staff-field-access";
 import {saveRecordCustomValues} from "@/lib/save-record-custom-values";
 import {resolveStaffPermissions,type PermissionObject} from "@/lib/permissions";
 export const dynamic="force-dynamic";
@@ -37,18 +38,22 @@ export async function GET(r:NextRequest){
  if(auth.access.kind==="staff"&&!canReadStaffFields(auth.access.user,[["Customer","name"],["Customer","phone"],["ServiceCase","issue"],["ServiceCase","status"],["ServiceCase","priority"],["ServiceCase","estimate"],["Asset","brand"],["Asset","model"],["Asset","serialNumber"],["Asset","condition"],["Asset","receivedAccessories"],["JobCard","diagnosis"],["JobCard","notes"],["JobCard","laborCost"],["JobCard","status"],["JobCard","technicianId"],["Staff","name"],["Product","name"],["Product","sku"],["Product","price"],["Product","cost"],["Stock","qty"],["Stock","reserved"],["Stock","branchId"],["Branch","name"],["Invoice","number"]]))return fail("Forbidden",403);
  try{
   const scopedIds=auth.access.kind==="staff"?await accessibleJobIds(prisma,auth.access.user):null;
+  const standaloneIds=auth.access.kind==="staff"?await accessibleStandaloneCaseIds(prisma,auth.access.user):null;
+  const caseScope=scopedIds===null?undefined:{OR:[{id:{in:standaloneIds??[]}},{jobs:{some:{id:{in:scopedIds}}}}]};
   const [customers,cases,technicians,products,branches]=await Promise.all([
-   prisma.customer.findMany({where:scopedIds===null?undefined:{cases:{some:{jobs:{some:{id:{in:scopedIds}}}}}},select:{id:true,name:true,phone:true}}),
-   prisma.serviceCase.findMany({where:scopedIds===null?undefined:{jobs:{some:{id:{in:scopedIds}}}},include:{customer:true,asset:true,jobs:{...(scopedIds===null?{}:{where:{id:{in:scopedIds}}}),include:{technician:true,parts:{include:{product:true}}}},invoices:true},orderBy:{createdAt:"desc"}}),
+   prisma.customer.findMany({where:caseScope?{cases:{some:caseScope}}:undefined,select:{id:true,name:true,phone:true}}),
+   prisma.serviceCase.findMany({where:caseScope,include:{customer:true,asset:true,jobs:{...(scopedIds===null?{}:{where:{id:{in:scopedIds}}}),include:{technician:true,parts:{include:{product:true}}}},invoices:true},orderBy:{createdAt:"desc"}}),
    prisma.staff.findMany({where:{active:true,role:"TECHNICIAN"}}),
    prisma.product.findMany({where:{active:true},include:{stocks:true}}),
    prisma.branch.findMany(),
   ]);
   const coverage = await readCaseCoverage(prisma, cases.map(row => row.id));
-  const [approvalRows,setting]=await Promise.all([
+  const [approvalRows,setting,workRows]=await Promise.all([
    prisma.businessSetting.findMany({where:{key:{in:cases.map(row=>approvalPrefix+row.id)}}}),
    prisma.businessSetting.findUnique({where:{key:approverKey}}),
+   prisma.businessSetting.findMany({where:{key:{in:cases.map(row=>serviceWorkPrefix+row.id)}}}),
   ]);
+  const workByCase=new Map(workRows.map(row=>[row.key.slice(serviceWorkPrefix.length),row.value as CaseWork]));
   const approvals=new Map(approvalRows.map(row=>[row.key.slice(approvalPrefix.length),row.value as ServiceApproval]));
   const admin=auth.access.kind==="admin"?await adminSessionAccess(r.cookies.get("anu_session")?.value):null;
   const actor=approvalActor(auth.access);
@@ -58,13 +63,27 @@ export async function GET(r:NextRequest){
   const result={customers,cases,technicians,products,branches,canManageAmc:auth.access.kind==="admin"};
   const visible=auth.access.kind==="staff"?filterStaffResponse(auth.access.user,result,{customers:"Customer",cases:"ServiceCase",technicians:"Staff",products:"Product",branches:"Branch"}):result;
   const termsVisible=auth.access.kind==="admin"||canReadStaffFields(auth.access.user,[["ServiceCase","estimate"]]);
-  return NextResponse.json({...visible, ...(admin&&{approverOptions,defaultApprover:setting?.value??""}),cases:visible.cases.map(row=>({
-   ...row,approval:termsVisible&&approvals.has(row.id)?{
-    ...approvals.get(row.id),parts:approvals.get(row.id)!.parts.filter(part=>row.jobs.some(job=>job.id===part.jobId)),
+  return NextResponse.json({...visible, ...(admin&&{approverOptions,defaultApprover:setting?.value??""}),cases:visible.cases.map(row=>{
+   const work=workByCase.get(row.id);
+   const read=(entity:string,field:string)=>auth.access.kind==="admin"||canReadStaffField(auth.access.user,entity,field);
+   const technician=work?.technicianId?technicians.find(item=>item.id===work.technicianId):null;
+   const service=work?{
+    id:row.id,status:row.status,
+    diagnosis:read("JobCard","diagnosis")?work.diagnosis:"",
+    notes:read("JobCard","notes")?work.notes:"",
+    laborCost:read("JobCard","laborCost")?work.laborCost:"0",
+    technicianId:read("JobCard","technicianId")?work.technicianId:null,
+    technician:read("JobCard","technicianId")&&read("Staff","name")?technician?{name:technician.name}:null:null,
+    parts:termsVisible&&read("Product","price")&&read("Product","name")?work.parts:[],
+   }:null;
+   const device=work?.device?Object.fromEntries(Object.entries(work.device).filter(([key])=>read("Asset",key))):row.asset;
+   return {
+   ...row,device,service,approval:termsVisible&&approvals.has(row.id)?{
+    ...approvals.get(row.id),parts:approvals.get(row.id)!.parts.filter(part=>(work&&part.jobId===row.id)||row.jobs.some(job=>job.id===part.jobId)),
    }:null,
    canApprove:row.status==="AWAITING_APPROVAL"&&termsVisible&&!!(admin||auth.access.kind==="staff")&&mayApproveService(approvals.get(row.id)?.request,actor),
    amcCovered:coverage.has(row.id),coverage:termsVisible?coverage.get(row.id)??null:null,
-  }))},{headers:{"Cache-Control":"no-store"}});
+  }})},{headers:{"Cache-Control":"no-store"}});
  }catch{return fail("Database unavailable",503)}
 }
 export async function POST(r:NextRequest){
@@ -90,9 +109,9 @@ export async function POST(r:NextRequest){
    typeof x.amcId!=="string"||typeof x.amcDeviceId!=="string"||!x.amcId||!x.amcDeviceId))
    return fail("Select both an AMC and its Device.");
   const requirements=x.action==="create"
-   ?[{object:"ServiceCase" as const,action:"CREATE" as const},{object:"Asset" as const,action:x.assetId?"READ" as const:"CREATE" as const},{object:"JobCard" as const,action:"CREATE" as const},{object:"Customer" as const,action:"READ" as const}]
-   :x.action==="addTask"
-    ?[{object:"ServiceCase" as const,action:"EDIT" as const},{object:"JobCard" as const,action:"CREATE" as const}]
+   ?[{object:"ServiceCase" as const,action:"CREATE" as const},{object:"Customer" as const,action:"READ" as const},...(x.assetId?[{object:"Asset" as const,action:"READ" as const}]:[])]
+   :x.action==="prepareCase"
+    ?[{object:"ServiceCase" as const,action:"EDIT" as const}]
     :x.action==="editCase"
     ?[{object:"ServiceCase" as const,action:"EDIT" as const}]
     :x.action==="followUp"||x.action==="assignTechnician"
@@ -110,12 +129,10 @@ export async function POST(r:NextRequest){
   if(!auth.allowed)return fail(auth.status===401?"Unauthorized":"Forbidden",auth.status);
   const staffUser=auth.access.kind==="staff"?auth.access.user:undefined;
   if(staffUser&&amcSelection)return fail("Access to AMC custom records requires an administrator.",403);
-  if(staffUser&&x.action==="addTask")return fail("Administrator access required",403);
+  if(staffUser&&x.action==="prepareCase")return fail("Administrator access required",403);
   if(staffUser&&x.action!=="create"&&!await canAccessServiceCase(prisma,staffUser,String(x.id||"")))return fail("Forbidden: record access required",403);
   if(staffUser&&x.action==="create"){
-   if(!x.assetId)assertStaffFieldEdits(staffUser,"Asset",["customerId","brand","model","serialNumber","condition","receivedAccessories"]);
-   assertStaffFieldEdits(staffUser,"ServiceCase",["customerId","assetId","issue","status","priority",...(x.estimate!==undefined&&x.estimate!==""?["estimate"]:[])]);
-   assertStaffFieldEdits(staffUser,"JobCard",["caseId","status","laborCost"]);
+   assertStaffFieldEdits(staffUser,"ServiceCase",["customerId",...(x.assetId?["assetId"]:[]),"issue","status","priority",...(x.estimate!==undefined&&x.estimate!==""?["estimate"]:[])]);
   }
   if(staffUser&&x.action==="editCase")assertStaffFieldEdits(staffUser,"ServiceCase",["issue","priority"]);
   if(staffUser&&x.action==="assignTechnician")assertStaffFieldEdits(staffUser,"JobCard",["technicianId"]);
@@ -140,62 +157,39 @@ if(x.action==="create"){
  const brand=String(x.brand||"").trim(),customerId=String(x.customerId||"");
  if(!customerId||(!x.assetId&&!amcSelection&&!brand))throw Error("Validation: Customer and device are required.");
  const fields=await serviceCaseIntakeFields(tx,x);
- let asset;
  const selected=amcSelection?await resolveAmcCaseSelection(tx,customerId,x.amcId,x.amcDeviceId):null;
+ let assetId:string|null=null;
+ let device:CaseDevice;
  if(selected){
-  asset=selected.asset;
-  if(!asset){
-   asset=await tx.asset.create({data:{
-    customerId,brand:"Unspecified brand",
-    serialNumber:selected.device.serialNumber,
-   }});
-   await saveNewCustomValues(tx,"Asset",asset.id,x.assetCustomValues);
-   await validateRecord(tx,"Asset",asset);
-  }
+  device={brand:selected.device.name,model:selected.device.type,serialNumber:selected.device.serialNumber,condition:"",receivedAccessories:""};
  }else if(x.assetId){
   const scoped=staffUser?await accessibleJobIds(tx,staffUser):null;
-  asset=await tx.asset.findFirst({where:{id:String(x.assetId),customerId,
+  const asset=await tx.asset.findFirst({where:{id:String(x.assetId),customerId,
    ...(scoped&&{cases:{some:{jobs:{some:{id:{in:scoped}}}}}})}});
   if(!asset)throw Error("Select a device assigned to this customer.");
+  assetId=asset.id;
+  device={brand:asset.brand,model:asset.model??"",serialNumber:asset.serialNumber??"",condition:asset.condition??"",receivedAccessories:asset.receivedAccessories??""};
  }else{
-  const serialNumber=String(x.serialNumber||"").trim();
-  const candidates=serialNumber?await tx.asset.findMany({
-   where:{customerId,serialNumber:{equals:serialNumber,mode:"insensitive"}},take:2,
-  }):[];
-  if(candidates.length>1)throw Error("More than one registered asset has this serial number. Resolve the duplicate before creating a case.");
-  if(candidates.length&&!labService)throw Error("This serial number is already registered. Select the existing device.");
-  if(candidates.length&&staffUser){
-   const allowed=staffUser.permissions.includes("Asset:READ");
-   const scoped=await accessibleJobIds(tx,staffUser);
-   if(!allowed||(scoped&&!await tx.serviceCase.count({where:{assetId:candidates[0].id,jobs:{some:{id:{in:scoped}}}}})))throw Error("Record access required");
-  }
-  asset=candidates[0];
-  if(!asset){
-   asset=await tx.asset.create({data:{customerId,brand,model:String(x.model||""),serialNumber,condition:String(x.condition||""),receivedAccessories:String(x.accessories||"")}});
-   await saveNewCustomValues(tx,"Asset",asset.id,x.assetCustomValues,staffUser);
-   await validateRecord(tx,"Asset",asset);
-  }
+  device={brand,model:String(x.model||"").trim(),serialNumber:String(x.serialNumber||"").trim(),condition:String(x.condition||"").trim(),receivedAccessories:String(x.accessories||"").trim()};
  }
- const serviceCase=await tx.serviceCase.create({data:{customerId,assetId:asset.id,...fields,jobs:{create:{}}}});
- const coverage=selected?.coverage??(labService?null:await captureCaseCoverage(tx,serviceCase.id,customerId,asset.id,serviceCase.createdAt));
+ if(Object.values(device).some(value=>value.length>500))throw Error("Validation: Device details must be 500 characters or fewer per field.");
+ const serviceCase=await tx.serviceCase.create({data:{customerId,assetId,...fields}});
+ const coverage=selected?.coverage??(!labService&&assetId?await captureCaseCoverage(tx,serviceCase.id,customerId,assetId,serviceCase.createdAt):null);
  if(selected)await saveCaseCoverage(tx,serviceCase.id,selected.coverage);
- if(typeof x.expectedContractId==="string"&&(coverage?.contractId??"")!==x.expectedContractId){
-  throw Error("AMC coverage changed. Refresh the device list before creating this case.");
- }
+ if(typeof x.expectedContractId==="string"&&(coverage?.contractId??"")!==x.expectedContractId)throw Error("AMC coverage changed. Refresh the device list before creating this case.");
  await saveNewCustomValues(tx,"ServiceCase",serviceCase.id,x.caseCustomValues,staffUser);
- const job=await tx.jobCard.findFirstOrThrow({where:{caseId:serviceCase.id}});
- await saveNewCustomValues(tx,"JobCard",job.id,x.jobCustomValues,staffUser);
- await validateRecord(tx,"JobCard",job);
+ await saveCaseWork(tx,serviceCase.id,newCaseWork(device,staffUser?.id));
  return validateRecord(tx,"ServiceCase",serviceCase);
 }
 if(staffUser&&!await canAccessServiceCase(tx,staffUser,String(x.id||"")))throw Error("Record access required");
 const c=await tx.serviceCase.findUniqueOrThrow({where:{id:String(x.id)},include:{jobs:{include:{parts:true}},invoices:true}});
-if(x.action==="addTask"){
- if(c.jobs.length||["DELIVERED","CANCELLED","COMPLETED","CLOSED"].includes(c.status))throw Error("An open case without a repair task is required.");
- const job=await tx.jobCard.create({data:{caseId:c.id,status:c.status}});
+const workRow=await tx.businessSetting.findUnique({where:{key:serviceWorkPrefix+c.id}});
+const work=workRow?.value as CaseWork|undefined;
+if(x.action==="prepareCase"){
+ if(work||c.jobs.length||["DELIVERED","CANCELLED","COMPLETED","CLOSED"].includes(c.status))throw Error("Validation: An open case without service details is required.");
+ await saveCaseWork(tx,c.id,newCaseWork(null));
  if(c.assetId&&!(await readCaseCoverage(tx,[c.id])).has(c.id))await captureCaseCoverage(tx,c.id,c.customerId,c.assetId,c.createdAt);
- await tx.auditLog.create({data:{action:"REPAIR_TASK_CREATED",entity:"ServiceCase",entityId:c.id,actorId:recordAuditActor(auth.access),after:{jobId:job.id}}});
- return validateRecord(tx,"JobCard",job);
+ return {ok:true};
 }
 if(x.action==="editCase"){
  if(["DELIVERED","CANCELLED","COMPLETED","CLOSED"].includes(c.status))throw Error("Closed cases cannot be edited.");
@@ -207,18 +201,20 @@ if(x.action==="editCase"){
  return validateRecord(tx,"ServiceCase",edited);
 }
 const coverage=(await readCaseCoverage(tx,[c.id])).get(c.id);
-const job=x.jobId?c.jobs.find(j=>j.id===x.jobId):c.jobs[0];
-if(!job||(staffUser&&staffUser.role==="TECHNICIAN"&&!(await accessibleJobIds(tx,staffUser))?.includes(job.id)))throw Error("Job missing");
+const caseWork=work?{...work,id:c.id,laborCost:new Prisma.Decimal(work.laborCost),parts:work.parts.map(part=>({...part,cost:new Prisma.Decimal(part.cost)}))}:null;
+const tasks=caseWork?[caseWork]:c.jobs;
+const job=x.jobId?tasks.find(j=>j.id===x.jobId):tasks[0];
+if(!job||(!caseWork&&staffUser&&staffUser.role==="TECHNICIAN"&&!(await accessibleJobIds(tx,staffUser))?.includes(job.id)))throw Error("Job missing");
 const actor=approvalActor(auth.access);
 const approval=((await tx.businessSetting.findUnique({where:{key:approvalPrefix+c.id}}))?.value as ServiceApproval|null)??{parts:[]};
 const editableEstimate=["RECEIVED","DIAGNOSIS"].includes(c.status);
-const minimumWithParts=(labour:Prisma.Decimal)=>billableServiceSubtotal(c.jobs.map(item=>item.id===job.id?{...item,laborCost:labour}:item),coverage)
+const minimumWithParts=(labour:Prisma.Decimal)=>billableServiceSubtotal(tasks.map(item=>item.id===job.id?{...item,laborCost:labour}:item),coverage)
  .add(coverage?.coversParts?0:approval.parts.reduce((total,part)=>total.add(decimal(part.unitPrice).mul(part.qty)),new Prisma.Decimal(0)));
 const covered=isFullyCovered(coverage);
 if(x.action==="proposePart"||x.action==="removeProposedPart"){
  if(!editableEstimate)throw Error("Validation: Return the case for estimate revision before changing proposed parts.");
  if(x.action==="removeProposedPart"){
-  approval.parts=approval.parts.filter(part=>part.id!==x.proposedPartId);
+  approval.parts=approval.parts.filter(part=>part.id!==x.proposedPartId||part.jobId!==job.id);
  }else{
   const qty=Number(x.qty);
   if(!Number.isSafeInteger(qty)||qty<1||qty>1000000||approval.parts.length>=100)throw Error("Validation: Enter a valid quantity and keep the estimate within 100 part lines.");
@@ -236,7 +232,7 @@ if(x.action==="reviseEstimate"){
  if(!["AWAITING_APPROVAL","APPROVED","REPAIR"].includes(c.status)||c.invoices.length||covered)throw Error("Validation: This estimate cannot be revised.");
  const changed=await tx.serviceCase.updateMany({where:{id:c.id,status:c.status},data:{status:"DIAGNOSIS",approvedAt:null}});
  if(changed.count!==1)throw Error("Repair already changed");
- await tx.jobCard.updateMany({where:{caseId:c.id},data:{status:"DIAGNOSIS"}});
+ if(!work)await tx.jobCard.updateMany({where:{caseId:c.id},data:{status:"DIAGNOSIS"}});
  await saveServiceApproval(tx,c.id,{parts:approval.parts});
  await tx.auditLog.create({data:{action:"SERVICE_ESTIMATE_REOPENED",entity:"ServiceCase",entityId:c.id,actorId:actor,before:{status:c.status},after:{status:"DIAGNOSIS"}}});
  return {status:"DIAGNOSIS"};
@@ -245,7 +241,8 @@ if(x.action==="assignTechnician"){
  if(!next[c.status])throw Error("Closed cases cannot be edited.");
  const technicianId=typeof x.technicianId==="string"?x.technicianId:"";
  if(!await tx.staff.findFirst({where:{id:technicianId,active:true,role:"TECHNICIAN"}}))throw Error("Invalid technician");
- await tx.jobCard.update({where:{id:job.id},data:{technicianId}});
+ if(work)await saveCaseWork(tx,c.id,{...work,technicianId});
+ else await tx.jobCard.update({where:{id:job.id},data:{technicianId}});
  await tx.auditLog.create({data:{action:"REPAIR_TECHNICIAN_ASSIGNED",entity:"ServiceCase",entityId:c.id,
   actorId:recordAuditActor(auth.access),before:{technicianId:job.technicianId},after:{technicianId},
  }});
@@ -256,14 +253,21 @@ if(x.action==="followUp"){
  const note=typeof x.note==="string"?x.note.trim():"";
  if(!note||note.length>2000)throw Error("Enter a follow-up note of up to 2000 characters.");
  const entry=new Date().toISOString()+" · "+note;
- await tx.jobCard.update({where:{id:job.id},data:{notes:job.notes?job.notes+"\n"+entry:entry}});
+ const notes=job.notes?job.notes+"\n"+entry:entry;
+ if(work)await saveCaseWork(tx,c.id,{...work,notes});
+ else await tx.jobCard.update({where:{id:job.id},data:{notes}});
  return {ok:true};
 }
 if(x.action==="details"){if(!editableEstimate)throw new Error("Diagnosis locked after approval");
 const estimate=isFullyCovered(coverage)?new Prisma.Decimal(0):decimal(x.estimate),laborCost=decimal(x.laborCost);
 const minimum=minimumWithParts(laborCost);
 if(estimate.lt(minimum))throw Error(`Validation: Customer estimate must be at least ₹${minimum.toFixed(2)}, including any billable visit, labour and parts charges.`);
-if(x.technicianId&&!await tx.staff.findFirst({where:{id:String(x.technicianId),active:true,role:"TECHNICIAN"}}))throw new Error("Invalid technician");await tx.jobCard.update({where:{id:job.id},data:{diagnosis:String(x.diagnosis||""),...(typeof x.notes==="string"&&{notes:x.notes}),laborCost,technicianId:x.technicianId?String(x.technicianId):null}});return validateRecord(tx,"ServiceCase",await tx.serviceCase.update({where:{id:c.id},data:{estimate}}))}
+if(x.technicianId&&!await tx.staff.findFirst({where:{id:String(x.technicianId),active:true,role:"TECHNICIAN"}}))throw Error("Invalid technician");
+const values={diagnosis:String(x.diagnosis||""),notes:typeof x.notes==="string"?x.notes:job.notes??"",technicianId:x.technicianId?String(x.technicianId):null};
+if(work)await saveCaseWork(tx,c.id,{...work,...values,laborCost:laborCost.toFixed(2)});
+else await tx.jobCard.update({where:{id:job.id},data:{...values,laborCost}});
+return validateRecord(tx,"ServiceCase",await tx.serviceCase.update({where:{id:c.id},data:{estimate}}));
+}
 if(x.action==="part"){
  if(c.status!=="REPAIR"||!c.approvedAt)throw new Error("Parts require approved repair");
  if(!/^[a-zA-Z0-9-]{16,80}$/.test(String(x.requestId||"")))throw Error("Invalid request reference");
@@ -285,13 +289,16 @@ if(x.action==="part"){
  const stock=await tx.stock.findUnique({where:{productId_branchId:{productId,branchId}}});
  if(!product.active||!stock||stock.qty-stock.reserved<qty)throw Error("Insufficient available stock");
  await tx.stock.update({where:{id:stock.id},data:{qty:{decrement:qty}}});
- const part=await tx.partUsage.create({data:{jobId:job.id,productId,qty,cost:planned?decimal(planned.unitPrice):product.price}});
+ const cost=planned?decimal(planned.unitPrice):product.price;
+ const part=work?{id:crypto.randomUUID(),productId,qty,cost:cost.toFixed(2),product:{name:product.name}}:
+  await tx.partUsage.create({data:{jobId:job.id,productId,qty,cost}});
+ if(work)await saveCaseWork(tx,c.id,{...work,parts:[...work.parts,{id:part.id,productId,qty,cost:cost.toFixed(2),product:{name:product.name}}]});
  await tx.businessSetting.create({data:{key,value:{jobId:job.id,partId:part.id}}});
  if(planned)await saveServiceApproval(tx,c.id,{...approval,parts:approval.parts.filter(item=>item.id!==planned.id)});
- await tx.auditLog.create({data:{action:"REPAIR_PART_USED",entity:"JobCard",entityId:job.id,actorId:actor,after:{productId,branchId,qty,partId:part.id}}});
+ await tx.auditLog.create({data:{action:"REPAIR_PART_USED",entity:work?"ServiceCase":"JobCard",entityId:work?c.id:job.id,actorId:actor,after:{productId,branchId,qty,partId:part.id}}});
  return part;
 }
-if(x.action==="invoice"){if(!["READY_FOR_PICKUP","DELIVERED"].includes(c.status)||c.invoices.length)throw new Error("Ready unbilled repair required");const subtotal=billableServiceSubtotal(c.jobs,coverage);if(coverage&&subtotal.eq(0))throw Error("This AMC service has no billable charges.");const rate=decimal(x.taxRate??0);if(rate.gt(100))throw new Error("Invalid tax rate");const tax=subtotal.mul(rate).div(100).toDecimalPlaces(2);return validateRecord(tx,"Invoice",await tx.invoice.create({data:{number:"INV-"+crypto.randomUUID(),customerId:c.customerId,caseId:c.id,subtotal,tax,total:subtotal.add(tax),status:subtotal.add(tax).eq(0)?"PAID":"UNPAID"}}))}
+if(x.action==="invoice"){if(!["READY_FOR_PICKUP","DELIVERED"].includes(c.status)||c.invoices.length)throw new Error("Ready unbilled repair required");const subtotal=billableServiceSubtotal(tasks,coverage);if(coverage&&subtotal.eq(0))throw Error("This AMC service has no billable charges.");const rate=decimal(x.taxRate??0);if(rate.gt(100))throw new Error("Invalid tax rate");const tax=subtotal.mul(rate).div(100).toDecimalPlaces(2);return validateRecord(tx,"Invoice",await tx.invoice.create({data:{number:"INV-"+crypto.randomUUID(),customerId:c.customerId,caseId:c.id,subtotal,tax,total:subtotal.add(tax),status:subtotal.add(tax).eq(0)?"PAID":"UNPAID"}}))}
 if(x.action==="returnStep"){
  const status=previousServiceStep[c.status];
  if(!status||c.invoices.length)throw Error("This case cannot return to an earlier step.");
@@ -300,7 +307,7 @@ if(x.action==="returnStep"){
  if(changed.count!==1)throw Error("Repair already changed");
  if(clearApproval)await saveServiceApproval(tx,c.id,{parts:approval.parts});
  await validateRecord(tx,"ServiceCase",await tx.serviceCase.findUniqueOrThrow({where:{id:c.id}}));
- await tx.jobCard.updateMany({where:{caseId:c.id},data:{status}});
+ if(!work)await tx.jobCard.updateMany({where:{caseId:c.id},data:{status}});
  await tx.auditLog.create({data:{action:"REPAIR_STEP_RETURNED",entity:"ServiceCase",entityId:c.id,actorId:recordAuditActor(auth.access),
   before:{status:c.status},after:{status}}});
  return {status};
@@ -340,7 +347,7 @@ const changed=await tx.serviceCase.updateMany({where:{id:c.id,status:c.status},d
 }});
 if(changed.count!==1)throw Error("Repair already changed");
 await validateRecord(tx,"ServiceCase",await tx.serviceCase.findUniqueOrThrow({where:{id:c.id}}));
-await tx.jobCard.updateMany({where:{caseId:c.id},data:{status,...(status==="DELIVERED"?{deliveredAt:new Date()}:{})}});
+if(!work)await tx.jobCard.updateMany({where:{caseId:c.id},data:{status,...(status==="DELIVERED"?{deliveredAt:new Date()}:{})}});
 await tx.auditLog.create({data:{action:"REPAIR_"+status,entity:"ServiceCase",entityId:c.id,actorId:recordAuditActor(auth.access),
  before:{status:c.status},after:{status,autoApprovedByCoverage:autoApprove,...(recordsApproval&&{estimate:approval.request!.estimate,consentChannel:x.consentChannel})},
 }});

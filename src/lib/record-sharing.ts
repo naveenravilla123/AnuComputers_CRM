@@ -1,3 +1,4 @@
+import {serviceWorkPrefix} from "./service-case-work";
 import type {Prisma} from "@prisma/client";
 export type SharingUser={id:string;role:string};
 const prefix="setup.jobShare.";
@@ -9,11 +10,18 @@ export async function accessibleJobIds(db:Prisma.TransactionClient,user:SharingU
  ]);
  return [...new Set([...assigned.map(job=>job.id),...shared.map(row=>row.key.slice(prefix.length))])];
 }
+export async function accessibleStandaloneCaseIds(db:Prisma.TransactionClient,user:SharingUser){
+ if(user.role!=="TECHNICIAN")return null;
+ const rows=await db.businessSetting.findMany({where:{key:{startsWith:serviceWorkPrefix},OR:[
+  {value:{path:["createdByStaffId"],equals:user.id}},
+  {value:{path:["technicianId"],equals:user.id}},
+ ]},select:{key:true}});
+ return rows.map(row=>row.key.slice(serviceWorkPrefix.length));
+}
 export async function canAccessServiceCase(db:Prisma.TransactionClient,user:SharingUser,caseId:string){
- const jobs=await accessibleJobIds(db,user);
- if(jobs===null)return true;
- if(!jobs.length)return false;
- return !!await db.jobCard.count({where:{caseId,id:{in:jobs}}});
+ if(user.role!=="TECHNICIAN")return true;
+ const [jobs,standalone]=await Promise.all([accessibleJobIds(db,user),accessibleStandaloneCaseIds(db,user)]);
+ return !!standalone?.includes(caseId)||!!(jobs?.length&&await db.jobCard.count({where:{caseId,id:{in:jobs}}}));
 }
 export async function canAccessJobCard(db:Prisma.TransactionClient,user:SharingUser,jobId:string){
  const jobs=await accessibleJobIds(db,user);

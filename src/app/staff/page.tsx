@@ -88,9 +88,9 @@ export default function StaffPortal(){
   const sidebar=arrangeNavigation(available,navigation);
   const [expanded,setExpanded]=useState<Record<string,boolean>>({});
   const active=available.find(module=>module.id===requestedModule)?.id??
-    (available.some(module=>module.id==="My Jobs")?"My Jobs":"Dashboard");
+    (user?.role==="TECHNICIAN"&&available.some(module=>module.id==="Service Cases")?"Service Cases":available.some(module=>module.id==="My Jobs")?"My Jobs":"Dashboard");
   const canBook=available.some(module=>module.id==="Service Cases") &&
-    user?.permissions.includes("ServiceCase:CREATE") && user.permissions.includes("Asset:CREATE") && user.permissions.includes("JobCard:CREATE");
+    user?.permissions.includes("ServiceCase:CREATE");
   const canSell=available.some(module=>module.id==="POS Billing") &&
     !!user && canUseCheckout(staffAccessRules(user));
   const [bookRepair,setBookRepair]=useState(false);

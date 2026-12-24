@@ -8,7 +8,8 @@ test("repair APIs scope case lists and writes to shared jobs",()=>{
  const s=read("src/app/api/repairs/route.ts");
  assert.match(s,/accessibleJobIds\(prisma,auth.access.user\)/);
  assert.match(s,/canAccessServiceCase\(prisma,staffUser/);
- assert.match(s,/serviceCase.findMany\(\{where:scopedIds/);
+ assert.match(s,/serviceCase.findMany\(\{where:caseScope/);
+ assert.match(s,/accessibleStandaloneCaseIds\(prisma,auth.access.user\)/);
 });
 test("service history and custom values prevent bypass",()=>{
  assert.match(read("src/app/api/repairs/history/route.ts"),/canAccessServiceCase\(prisma/);
@@ -157,4 +158,66 @@ test("service estimate approval belongs to the designated user and cannot be sel
   assert.equal(mayApproveService({ ...request, submittedBy: request.approver }, request.approver), false);
   assert.equal(mayApproveService({ ...request, approvedAt: "2026-12-24" }, request.approver), false);
   assert.equal(mayApproveService(undefined, request.approver), false);
+});
+
+test("Lab and AMC intake persist only the case and its own service details", async () => {
+  const source = ts.transpileModule(read("src/app/api/repairs/route.ts"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  const writes = [];
+  let access = { kind: "staff", user: { id: "submitter" } };
+  const tx = {
+    serviceCase: { create: async ({ data }) => {
+      assert.equal(data.jobs, undefined);
+      assert.equal(data.assetId, null);
+      writes.push(["case", data]);
+      return { ...data, id: "case-id", createdAt: new Date() };
+    } },
+    asset: { create: () => assert.fail("Intake must not create an Asset") },
+    jobCard: { create: () => assert.fail("Intake must not create a Job Card") },
+  };
+  const imports = {
+    "next/server": { NextResponse: { json: (body, options) => ({ body, status: options?.status ?? 200 }) } },
+    "@/lib/service-case-work": {
+      newCaseWork: (device, staffId) => ({ device, createdByStaffId: staffId }),
+      saveCaseWork: async (_tx, id, work) => writes.push(["work", id, work]),
+    },
+    "@/lib/amc-object-intake": {
+      resolveAmcCaseSelection: async () => ({
+        device: { name: "Covered laptop", type: "Laptop", serialNumber: "AMC-TEST-1" },
+        coverage: { contractId: "amc" },
+      }),
+    },
+    "@/lib/amc-records": { saveCaseCoverage: async (_tx, id, coverage) => writes.push(["coverage", id, coverage]) },
+    "@/lib/request-access": { authorizeAll: async (_req, grants) => {
+      assert.deepEqual(grants.map(({ object, action }) => object + ":" + action), ["ServiceCase:CREATE", "Customer:READ"]);
+      return { allowed: true, access };
+    } },
+    "@/lib/staff-field-access": {
+      assertStaffFieldEdits: (_user, entity) => assert.equal(entity, "ServiceCase"),
+      filterStaffRecord: (_user, _entity, data) => data,
+    },
+    "@/lib/sales-audit": { auditedSalesWrite: async (_actor, fn) => fn(tx) },
+    "@/lib/service-case-input": { serviceCaseIntakeFields: async (_tx, body) => ({ issue: body.issue }) },
+    "@/lib/new-custom-values": { saveNewCustomValues: async (_tx, entity) => assert.equal(entity, "ServiceCase") },
+    "@/lib/record-validation": { validateRecord: async (_tx, entity, data) => {
+      assert.equal(entity, "ServiceCase");
+      return data;
+    } },
+  };
+  runInThisContext("(function(exports, require){" + source + "\n})")(exports, name => imports[name] ?? {});
+  const origin = "https://example.invalid";
+  const post = input => exports.POST({
+    headers: new Headers({ origin }),
+    nextUrl: { origin },
+    json: async () => ({ action: "create", customerId: "customer", issue: "QA", ...input }),
+  });
+  assert.equal((await post({ serviceType: "LAB", brand: "Laptop", serialNumber: "QA-TEST-1" })).status, 200);
+  assert.equal(writes[1][2].device.serialNumber, "QA-TEST-1");
+  assert.equal(writes[1][2].createdByStaffId, "submitter");
+  access = { kind: "admin", user: null };
+  assert.equal((await post({ serviceType: "AMC", amcId: "amc", amcDeviceId: "device" })).status, 200);
+  assert.equal(writes[3][0], "coverage");
+  assert.equal(writes[4][2].device.serialNumber, "AMC-TEST-1");
 });
