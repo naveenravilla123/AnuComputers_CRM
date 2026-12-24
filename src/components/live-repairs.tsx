@@ -2,6 +2,7 @@
 import {navigateModule,useCrmUrl} from "@/lib/crm-navigation";
 import AmcContracts,{useAmcDevices,useServiceDevices} from "./amc-contracts";
 import {isFullyCovered,nextCaseStep,serviceStage,serviceStages,type Coverage} from "@/lib/amc-policy";
+import {serviceCaseRequirements} from "@/lib/standard-field-overrides";
 import CustomerLookup from "./customer-lookup";
 import {useNewRecordFields,NewRecordFields} from "./new-asset-fields";
 import {OpenRecordPage} from "./record-page";
@@ -12,9 +13,11 @@ type Job={id:string;status:string;diagnosis:string|null;notes:string|null;laborC
 type Repair={id:string;amcCovered?:boolean;coverage?:Coverage|null;issue:string;status:string;priority:string;estimate:string|null;customer:{name:string;phone:string};asset:{id:string;brand:string;model:string;serialNumber:string;condition:string;receivedAccessories:string}|null;jobs:Job[];invoices:{id:string;number:string}[]};
 type Data={canManageAmc?:boolean;customers:{id:string;name:string;phone:string}[];cases:Repair[];technicians:{id:string;name:string}[];products:{id:string;name:string;sku:string}[];branches:{id:string;name:string}[]};
 const field="w-full rounded-xl border bg-white p-3 text-sm",btn="rounded-xl bg-[#00535b] px-4 py-2 text-white disabled:opacity-50";
-const blank={serviceType:"LAB",customerId:"",amcId:"",amcDeviceId:"",brand:"",serialNumber:"",issue:"",priority:"NORMAL"};
+const blank={serviceType:"LAB",customerId:"",amcId:"",amcDeviceId:"",brand:"",serialNumber:"",issue:"",priority:"",estimate:""};
 export default function LiveRepairs({initialIntake=false}:{initialIntake?:boolean}){const [data,setData]=useState<Data>({customers:[],cases:[],technicians:[],products:[],branches:[]}),[form,setForm]=useState(blank),[selected,setSelected]=useState(""),[details,setDetails]=useState({diagnosis:"",laborCost:"0",estimate:"0",technicianId:""}),[productId,setProduct]=useState(""),[branchId,setBranch]=useState(""),[qty,setQty]=useState("1"),[taxRate,setTax]=useState("0"),[requestId,setRequest]=useState(""),[query,setQuery]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
 const caseFields=useNewRecordFields("ServiceCase");
+const required=serviceCaseRequirements(caseFields.standardOverrides);
+const label=(key:string,fallback:string)=>caseFields.standardOverrides[key]?.label??fallback;
 const [followUp,setFollowUp]=useState("");
 const showAmc=useCrmUrl().get("serviceView")==="amc";
 const [caseEdit,setCaseEdit]=useState<{issue:string;priority:string}|null>(null);
@@ -38,8 +41,8 @@ const billable=c?.jobs.reduce((total,item)=>total+(c.coverage?.coversLabour?0:Nu
 if(showAmc&&data.canManageAmc)return <section className="space-y-4"><button type="button" className="rounded border px-3 py-2" onClick={()=>{navigateModule("Service Cases");setRevision(value=>value+1)}}>← Service Cases</button><AmcContracts/></section>;
 return <section className="space-y-5">{error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-red-700">{error}</p>}{!c&&<div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Service Cases</h2><p className="text-sm text-slate-500">Track devices and repair progress</p></div>{<div className="flex flex-wrap gap-2">{data.canManageAmc&&<button type="button" className="rounded border px-3 py-2" onClick={()=>navigateModule("custom:amc__c")}>AMC</button>}<button className={btn} onClick={()=>setIntake(v=>!v)}>{intake?"Close form":"New service case"}</button></div>}</div>}{!c&&intake&&<form className="space-y-4 rounded-2xl border bg-white p-5" onSubmit={event=>{event.preventDefault();submit({action:"create",...form})}}>
 <h2 className="font-semibold">New service case</h2>
-<CustomerLookup required value={form.customerId} onChange={customerId=>setForm(previous=>({...blank,customerId,
- serviceType:previous.serviceType,issue:previous.issue,priority:previous.priority}))}/>
+<CustomerLookup required label={label("customerId","Customer")} value={form.customerId} onChange={customerId=>setForm(previous=>({...blank,customerId,
+ serviceType:previous.serviceType,issue:previous.issue,priority:previous.priority,estimate:previous.estimate}))}/>
 <label className="block text-sm">Service type<select className={field} value={form.serviceType}
  onChange={event=>setForm({...form,serviceType:event.target.value,amcId:"",amcDeviceId:"",brand:"",serialNumber:""})}>
  <option value="LAB">Lab Service · Pay per repair</option>
@@ -55,7 +58,7 @@ return <section className="space-y-5">{error&&<p role="alert" className="rounded
 </select></label>
 <a href="/?module=custom%3Aamc__c" target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-700">Open AMC setup to add a plan or device</a>
 {registered?.error&&<p role="alert">{registered.error}</p>}
-{form.amcId&&<label className="block text-sm">Device<select className={field} required value={form.amcDeviceId}
+{form.amcId&&<label className="block text-sm">{label("assetId","Device")}<select className={field} required value={form.amcDeviceId}
  onChange={event=>setForm({...form,amcDeviceId:event.target.value})}>
  <option value="">{linkedDevices?"Select a linked device":"Loading devices…"}</option>
  {linkedDevices?.devices.map(device=><option key={device.id} value={device.id} disabled={!device.serialNumber}>
@@ -67,19 +70,24 @@ return <section className="space-y-5">{error&&<p role="alert" className="rounded
  {intakeCoverage.coversLabour?" Labour included":" Labour billable"} · {intakeCoverage.coversParts?" Parts included":" Parts billable"}</p>}
 </>}
 {form.serviceType==="LAB"&&<div className="grid gap-3 sm:grid-cols-2">
-<label className="text-sm">Device name or model<input className={field} required value={form.brand} maxLength={150}
+<label className="text-sm">{label("assetId","Device name or model")}<input className={field} required value={form.brand} maxLength={150}
  onChange={event=>setForm({...form,brand:event.target.value})}/></label>
 <label className="text-sm">Serial number (optional)<input className={field} value={form.serialNumber} maxLength={150}
  onChange={event=>setForm({...form,serialNumber:event.target.value})}/></label>
 </div>}
-<label className="block text-sm">Reported issue<textarea required className={field} maxLength={2000} value={form.issue}
+<label className="block text-sm">{label("issue","Reported issue")}<textarea required={required.issue} className={field} maxLength={2000} value={form.issue}
  onChange={event=>setForm({...form,issue:event.target.value})}/></label>
+{required.priority&&<label className="block text-sm">{label("priority","Priority")}<select className={field} required value={form.priority}
+ onChange={event=>setForm({...form,priority:event.target.value})}><option value="">Select priority</option>
+ {["NORMAL","HIGH","URGENT"].map(priority=><option key={priority}>{priority}</option>)}</select></label>}
+{required.estimate&&<label className="block text-sm">{label("estimate","Estimate")} (₹)<input className={field} required type="number" min="0" step=".01"
+ value={form.estimate} onChange={event=>setForm({...form,estimate:event.target.value})}/></label>}
 <NewRecordFields state={caseFields}/>
 <button disabled={busy||!form.customerId||!caseFields.fields||form.serviceType==="AMC"&&(!selectedAmc?.coverage||!selectedAmcDevice?.serialNumber)} className={btn}>Create service case</button>
 </form>}{!c&&<><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{serviceStages.map(({label:s})=><button key={s} onClick={()=>setFilter(v=>v===s?"":s)} className={"rounded-lg border bg-white p-3 text-left "+(filter===s?"ring-2 ring-indigo-500":"")}><p className="text-xs text-slate-500">{s}</p><p className="text-xl font-semibold">{data.cases.filter(c=>serviceStage(c.status)===s).length}</p></button>)}</div><SalesFilters query={query} onQuery={setQuery} status={filter} onStatus={setFilter} statuses={serviceStages.map(stage=>stage.label)}/><SalesTable headers={["Device / issue","Customer","Coverage","Technician","Stage","Priority","Action"]} busy={busy} empty={!visible.length}>{visible.map(r=><tr key={r.id}><td><p className="font-semibold">{r.coverage?.deviceLabel||[r.asset?.brand,r.asset?.model].filter(Boolean).join(" ")}</p><p className="text-xs text-slate-500">{r.issue} · {r.asset?.serialNumber||"No serial"}</p></td><td>{r.customer.name}<p className="text-xs text-slate-500">{r.customer.phone}</p></td><td>{r.amcCovered?"AMC Service":"Lab Service"}</td><td>{r.jobs[0]?.technician?.name||"Unassigned"}</td><td><span className={"rounded px-2 py-1 text-xs "+(r.status==="READY_FOR_PICKUP"?"bg-emerald-50 text-emerald-700":r.status==="AWAITING_APPROVAL"?"bg-amber-50 text-amber-800":"bg-slate-100 text-slate-700")}>{serviceStage(r.status)}</span></td><td>{statusLabel(r.priority)}</td><td><button className="font-medium text-indigo-700" onClick={()=>choose(r)}>Open case</button></td></tr>)}</SalesTable></>}{c&&!job&&<section className="space-y-2 rounded border bg-white p-4"><p role="status">This older case needs service setup before it can continue.</p>
 {data.canManageAmc&&!["DELIVERED","CLOSED","COMPLETED","CANCELLED"].includes(c.status)&&<button type="button" className={btn} disabled={busy}
 onClick={()=>submit({action:"addTask",id:c.id})}>Prepare case</button>} <button type="button" className="text-indigo-700" onClick={()=>setSelected("")}>Back to list</button></section>}{c&&job&&<article className="space-y-4 rounded-2xl border bg-white p-5"><header className="sticky top-0 z-10 space-y-2 border-b bg-white pb-4"><button className="text-sm text-indigo-700" onClick={()=>setSelected("")}>← Back to Service Cases</button><div className="flex flex-wrap items-center justify-between gap-3">
-<div><h2 className="text-xl font-semibold">{c.issue}</h2><p className="text-sm text-slate-500">{serviceStage(c.status)} · {c.amcCovered?"AMC Service":"Lab Service"}</p></div>
+<div><h2 className="text-xl font-semibold">{c.issue||"Service case"}</h2><p className="text-sm text-slate-500">{serviceStage(c.status)} · {c.amcCovered?"AMC Service":"Lab Service"}</p></div>
 {nextStep&&<button type="button" disabled={busy} className={btn} onClick={()=>{
  const approve=c.status==="AWAITING_APPROVAL";
  const complete=nextStep.status==="READY_FOR_PICKUP";
@@ -92,12 +100,12 @@ onClick={()=>submit({action:"addTask",id:c.id})}>Prepare case</button>} <button 
 {!["DELIVERED","CLOSED","CANCELLED","COMPLETED"].includes(c.status)&&!caseEdit&&
 <button className="rounded border px-3 py-2" type="button" onClick={()=>setCaseEdit({issue:c.issue,priority:c.priority})}>Edit case details</button>}
 {caseEdit&&<form className="space-y-2 rounded border p-3" onSubmit={event=>{event.preventDefault();submit({action:"editCase",id:c.id,...caseEdit})}}>
-<label>Reported issue<textarea className={field} required maxLength={2000} value={caseEdit.issue} onChange={event=>setCaseEdit({...caseEdit,issue:event.target.value})}/></label>
-<label>Priority<select className={field} value={caseEdit.priority} onChange={event=>setCaseEdit({...caseEdit,priority:event.target.value})}>
+<label>{label("issue","Reported issue")}<textarea className={field} required={required.issue} maxLength={2000} value={caseEdit.issue} onChange={event=>setCaseEdit({...caseEdit,issue:event.target.value})}/></label>
+<label>{label("priority","Priority")}<select className={field} value={caseEdit.priority} onChange={event=>setCaseEdit({...caseEdit,priority:event.target.value})}>
 {["NORMAL","HIGH","URGENT"].map(p=><option key={p}>{p}</option>)}</select></label>
 <button disabled={busy} className={btn}>Save case details</button> <button type="button" onClick={()=>setCaseEdit(null)}>Cancel</button>
 </form>}
-<div className="grid gap-3 sm:grid-cols-2"><section className="rounded-lg border p-4"><h3 className="font-semibold">Customer</h3><p>{c.customer.name}</p><p>{c.customer.phone}</p><p className="mt-2 text-sm">Technician: {job.technician?.name||"Unassigned"}</p></section><section className="rounded-lg border p-4"><h3 className="font-semibold">Device details</h3><p>Serial number: {c.asset?.serialNumber||"—"}</p><p>Condition: {c.asset?.condition||"—"}</p><p>Accessories: {c.asset?.receivedAccessories||"—"}</p><p>Reported issue: {c.issue}</p></section></div><section className="rounded border p-3">
+<div className="grid gap-3 sm:grid-cols-2"><section className="rounded-lg border p-4"><h3 className="font-semibold">{label("customerId","Customer")}</h3><p>{c.customer.name}</p><p>{c.customer.phone}</p><p className="mt-2 text-sm">Technician: {job.technician?.name||"Unassigned"}</p></section><section className="rounded-lg border p-4"><h3 className="font-semibold">Device details</h3><p>Serial number: {c.asset?.serialNumber||"—"}</p><p>Condition: {c.asset?.condition||"—"}</p><p>Accessories: {c.asset?.receivedAccessories||"—"}</p><p>Reported issue: {c.issue}</p></section></div><section className="rounded border p-3">
 <h3 className="font-semibold">{c.amcCovered?"AMC coverage":"Lab Service · Pay per repair"}</h3>
 {data.canManageAmc&&c.coverage?.source==="amcObject"&&<div className="flex flex-wrap gap-3">
  <OpenRecordPage entity="custom:amc__c" id={c.coverage.contractId}>Open AMC</OpenRecordPage>
@@ -106,7 +114,7 @@ onClick={()=>submit({action:"addTask",id:c.id})}>Prepare case</button>} <button 
 {c.coverage&&<p>{c.coverage.contractName} · {c.coverage.coversLabour?"Labour included":"Labour billable"} · {c.coverage.coversParts?"Parts included":"Parts billable"} · Visit fee ₹{c.coverage.visitFee}</p>}
 {(!c.amcCovered||c.coverage)&&<p className="mt-1">Current billable subtotal ₹{billable.toFixed(2)}</p>}
 </section>
-<div className="grid grid-cols-2 gap-3"><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Saved estimate</p><p className="text-xl font-semibold">₹{c.estimate??"—"}</p></div><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Recorded labour</p><p className="text-xl font-semibold">₹{job.laborCost}</p></div></div><h3 className="font-semibold">Technician and estimate</h3>{estimateEditable?<form className="space-y-3" onSubmit={e=>{e.preventDefault();submit({action:"details",id:c.id,jobId:job.id,...details})}}><label>Technician<select className={field} value={details.technicianId} onChange={e=>setDetails({...details,technicianId:e.target.value})}><option value="">Unassigned</option>{data.technicians.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>{!data.technicians.length&&<p className="text-amber-700 text-sm">Register an active technician before starting repair.</p>}{(["diagnosis","laborCost","estimate"] as const).map(k=><label key={k} className="block text-sm">{({diagnosis:"Diagnosis",notes:"Notes",laborCost:"Labour charge (₹)",estimate:"Customer estimate (₹)"})[k]}<input className={field} type={k==="laborCost"||k==="estimate"?"number":"text"} min="0" step=".01" readOnly={coveredOnly&&k==="estimate"} value={coveredOnly&&k==="estimate"?"0":details[k]} onChange={e=>setDetails({...details,[k]:e.target.value})}/></label>)}<button disabled={busy} className={btn}>Save service details</button></form>:<p>Diagnosis: {job.diagnosis} · Estimate ₹{c.estimate} · Labour ₹{job.laborCost}</p>}{nextStep&&!estimateEditable&&!job.technicianId&&<form className="flex flex-wrap items-end gap-2 rounded border p-3" onSubmit={event=>{
+<div className="grid grid-cols-2 gap-3"><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">{label("estimate","Saved estimate")}</p><p className="text-xl font-semibold">₹{c.estimate??"—"}</p></div><div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Recorded labour</p><p className="text-xl font-semibold">₹{job.laborCost}</p></div></div><h3 className="font-semibold">Technician and estimate</h3>{estimateEditable?<form className="space-y-3" onSubmit={e=>{e.preventDefault();submit({action:"details",id:c.id,jobId:job.id,...details})}}><label>Technician<select className={field} value={details.technicianId} onChange={e=>setDetails({...details,technicianId:e.target.value})}><option value="">Unassigned</option>{data.technicians.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>{!data.technicians.length&&<p className="text-amber-700 text-sm">Register an active technician before starting repair.</p>}{(["diagnosis","laborCost","estimate"] as const).map(k=><label key={k} className="block text-sm">{({diagnosis:"Diagnosis",notes:"Notes",laborCost:"Labour charge (₹)",estimate:label("estimate","Customer estimate")+" (₹)"})[k]}<input className={field} type={k==="laborCost"||k==="estimate"?"number":"text"} min="0" step=".01" readOnly={coveredOnly&&k==="estimate"} value={coveredOnly&&k==="estimate"?"0":details[k]} onChange={e=>setDetails({...details,[k]:e.target.value})}/></label>)}<button disabled={busy} className={btn}>Save service details</button></form>:<p>Diagnosis: {job.diagnosis} · Estimate ₹{c.estimate} · Labour ₹{job.laborCost}</p>}{nextStep&&!estimateEditable&&!job.technicianId&&<form className="flex flex-wrap items-end gap-2 rounded border p-3" onSubmit={event=>{
  event.preventDefault();submit({action:"assignTechnician",id:c.id,jobId:job.id,technicianId:details.technicianId});
 }}>
 <label>Technician<select className={field} required value={details.technicianId}

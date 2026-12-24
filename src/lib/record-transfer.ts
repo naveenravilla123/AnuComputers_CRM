@@ -8,6 +8,7 @@ import { lookupRecordExists, validateLookupTargets } from "./lookup-targets";
 import { validateRules } from "./metadata-runtime";
 import { objectManagerCatalog } from "./object-manager-catalog";
 import { fieldLabel } from "./setup-metadata";
+import { serviceCaseIntakeFields } from "./service-case-input";
 import { getStandardOverrides } from "./standard-field-overrides";
 
 type Db = Prisma.TransactionClient;
@@ -223,8 +224,9 @@ export async function importTransferRows(db: Db, schema: Schema, lines: CsvRow[]
           const value = values[field.name];
           if (value?.trim()) data[field.name] = standardValue(value, field.type, field.name);
           else if (field.name === "businessId" && businessId) data.businessId = businessId;
-          else if (field.isRequired && !field.hasDefaultValue) throw Error(fieldLabel(field.name) + " is required.");
+          else if (field.isRequired && !field.hasDefaultValue && !(entity === "ServiceCase" && field.name === "issue")) throw Error(fieldLabel(field.name) + " is required.");
         }
+        if (entity === "ServiceCase") Object.assign(data, await serviceCaseIntakeFields(db, values));
         validateStandard(entity, data);
         if (entity === "Payment") {
           const method = String(data.method).toUpperCase().replaceAll(" ", "_");

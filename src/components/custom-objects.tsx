@@ -17,7 +17,7 @@ import { formatTableCell, resolveTableColumns } from "@/lib/table-columns";
 import StandardRecords from "./standard-records";
 import RecordPage from "./record-page";
 import MetadataFields from "./metadata-fields";
-import {editableStandardFields} from "@/lib/standard-field-overrides";
+import {editableStandardFields,serviceCaseLabelOnly,serviceCaseRequirements} from "@/lib/standard-field-overrides";
 import { customFieldTypes, customObjectStandardFields, normalizeFieldType, type ObjectField as Field } from "@/lib/custom-object-fields";
 type Values = Record<string, string | number | boolean>;
 type CustomObject = { key: string; definition: { name: string; lookup: string | null; fields?: Field[]; recordName?: RecordName } };
@@ -241,8 +241,9 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
     ...data.objects.map(item => ({ key: item.key, label: item.definition.name, custom: true })),
   ].sort((a,b) => a.label.localeCompare(b.label));
   const standardOverrides=(settings.find(item=>item.key==="setup.standardFields."+standard)?.value ?? {}) as Record<string,{label:string;required:boolean}>;
+  const serviceRequirements=serviceCaseRequirements(standardOverrides);
   const objectFields = standard
-    ? [...objectManagerCatalog[standard].map(item => ({ ...item, label: standardOverrides[item.key]?.label ?? (recordSystemFields.find(field => field.key === item.key)?.label ?? fieldLabel(item.key)), required: standardOverrides[item.key]?.required ?? item.required, custom: false })),
+    ? [...objectManagerCatalog[standard].map(item => ({ ...item, label: standardOverrides[item.key]?.label ?? (recordSystemFields.find(field => field.key === item.key)?.label ?? fieldLabel(item.key)), required: standard==="ServiceCase"&&Object.hasOwn(serviceRequirements,item.key) ? serviceRequirements[item.key as keyof typeof serviceRequirements] : standardOverrides[item.key]?.required ?? item.required, custom: false })),
       ...customObjectStandardFields.filter(item => !["Id", "Name"].includes(item.key) && !objectManagerCatalog[standard].some(field => field.key === item.storage))
         .map(item => ({...item, required: false, custom: false})),
       ...standardFields.filter(item => item.entity === standard).map(item => ({ ...item, type: item.type === "LOOKUP" ? "Lookup ? " + item.options?.[0] : item.type, custom: true }))]
@@ -268,7 +269,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
               setFieldQuery("");setFieldDraft(null);setObjectSection("fields");
               if (item.custom) setObject(item.key); else setStandard(item.key);
             }}>{item.label}</button></td>
-            <td>{item.key}</td><td>{item.custom ? "Custom" : "Standard"}</td>
+            <td>{item.key}</td><td>{item.custom ? "Custom" : (standard && recordSystemFields.some(field=>field.key===item.key)||["Id","CreatedDate","CreatedById","LastModifiedDate","LastModifiedById","OwnerId"].includes(item.key)) ? "System" : "Standard"}</td>
           </tr>)}</tbody>
       </table>
     </>}
@@ -286,7 +287,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
           }}>Delete Object</button>
         </div>}
       </div>
-      {standard && <p className="text-sm text-slate-600">Standard fields cannot be deleted. Editable fields can have their labels and required settings changed; CRM-required fields remain required.</p>}
+      {standard && <p className="text-sm text-slate-600">Use Edit to change a standard field label or its Required setting. CRM-required fields stay required. Workflow and audit values are managed by the CRM.</p>}
       {current && renameLabel !== null && <form className="space-y-2 rounded border p-3" onSubmit={event => {
         event.preventDefault();
         void save({ action: "rename", object, name: renameLabel });
@@ -347,7 +348,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
         <tbody>{objectFields.filter(item => [item.label,item.key,item.type].join(" ").toLowerCase().includes(fieldQuery.trim().toLowerCase())).map(item =>
           <tr key={item.key} className="border-t">
             <td className="p-2">{item.label}</td><td className="p-2">{item.key}</td><td className="p-2">{displayType(item.key, item.type)}</td>
-            <td className="p-2">{item.custom ? "Custom" : "Standard"}</td><td className="p-2">{item.required ? "Yes" : "No"}</td>
+            <td className="p-2">{item.custom ? "Custom" : (standard && recordSystemFields.some(field=>field.key===item.key)||["Id","CreatedDate","CreatedById","LastModifiedDate","LastModifiedById","OwnerId"].includes(item.key)) ? "System" : "Standard"}</td><td className="p-2">{item.required ? "Yes" : "No"}</td>
             {current && <td className="p-2">{(() => {
               const existing = current.definition.fields?.find(field => field.key === item.key);
               if (item.key === "Name" && !item.custom) return <button type="button" className="text-indigo-700" onClick={() => setRecordNameLabel(item.label)}>Edit label</button>;
@@ -365,7 +366,7 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
                 }}>Delete</button>
               </div>;
             })()}</td>}
-            {standard && <td className="p-2">{!item.custom ? ((standardRecordNameKeys[standard]===item.key||Object.hasOwn(editableStandardFields[standard]??{},item.key)) ? <button type="button" className="text-indigo-700" onClick={()=>{setFieldDraft(null);setStandardDraft({key:item.key,label:item.label,required:!!item.required})}}>Edit</button> : <span className="text-slate-500">Managed by CRM</span>) : (() => {
+            {standard && <td className="p-2">{!item.custom ? ((standardRecordNameKeys[standard]===item.key||Object.hasOwn(editableStandardFields[standard]??{},item.key)||(standard==="ServiceCase"&&serviceCaseLabelOnly.includes(item.key))) ? <button type="button" className="text-indigo-700" onClick={()=>{setFieldDraft(null);setStandardDraft({key:item.key,label:item.label,required:!!item.required})}}>Edit</button> : <span className="text-slate-500">Managed by CRM</span>) : (() => {
               const existing = standardFields.find(field => field.entity === standard && field.key === item.key);
               if (!existing) return null;
               return <div className="flex gap-2">

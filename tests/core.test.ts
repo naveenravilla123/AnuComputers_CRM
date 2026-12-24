@@ -291,3 +291,29 @@ test("one case action advances each service stage while preserving the AMC appro
  assert.equal(nextCaseStep("READY_FOR_PICKUP", true)?.status, "DELIVERED");
  assert.equal(nextCaseStep("DELIVERED", false), null);
 });
+
+test("service case intake applies configured required fields and display labels", async () => {
+ const { serviceCaseIntakeFields } = await import("../src/lib/service-case-input");
+ const { validateStandardOverrides } = await import("../src/lib/standard-field-overrides");
+ type DB = Parameters<typeof serviceCaseIntakeFields>[0];
+ const database = (value?: Record<string, { label: string; required: boolean }>) => ({
+  businessSetting: { findUnique: async () => value ? { value } : null },
+ }) as unknown as DB;
+
+ await assert.rejects(serviceCaseIntakeFields(database(), {}), /Reported issue is required/);
+ assert.deepEqual(await serviceCaseIntakeFields(database(), { issue: "  Broken screen " }), { issue: "Broken screen" });
+
+ const configured = database({
+  issue: { label: "Fault summary", required: false },
+  priority: { label: "Urgency", required: true },
+  estimate: { label: "Quoted price", required: true },
+ });
+ await assert.rejects(serviceCaseIntakeFields(configured, {}), /Urgency is required/);
+ await assert.rejects(serviceCaseIntakeFields(configured, { priority: "HIGH" }), /Quoted price is required/);
+ await assert.rejects(serviceCaseIntakeFields(configured, { priority: "NORMAL", estimate: "-1" }), /Enter a valid Quoted price/);
+ const fields = await serviceCaseIntakeFields(configured, { priority: "high", estimate: "0" });
+ assert.equal(fields.issue, "");
+ assert.equal(fields.priority, "HIGH");
+ assert.equal(fields.estimate?.toString(), "0");
+ await validateStandardOverrides(configured, "ServiceCase", fields);
+});

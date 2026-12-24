@@ -1,3 +1,4 @@
+import { serviceCaseIntakeFields } from "@/lib/service-case-input";
 import { resolveAmcCaseSelection } from "@/lib/amc-object-intake";
 import { isFullyCovered, nextCaseStep, previousServiceStep } from "@/lib/amc-policy";
 import { billableServiceSubtotal, captureCaseCoverage, readCaseCoverage, saveCaseCoverage } from "@/lib/amc-records";
@@ -76,7 +77,7 @@ export async function POST(r:NextRequest){
   if(staffUser&&x.action!=="create"&&!await canAccessServiceCase(prisma,staffUser,String(x.id||"")))return fail("Forbidden: record access required",403);
   if(staffUser&&x.action==="create"){
    if(!x.assetId)assertStaffFieldEdits(staffUser,"Asset",["customerId","brand","model","serialNumber","condition","receivedAccessories"]);
-   assertStaffFieldEdits(staffUser,"ServiceCase",["customerId","assetId","issue","status","priority"]);
+   assertStaffFieldEdits(staffUser,"ServiceCase",["customerId","assetId","issue","status","priority",...(x.estimate!==undefined&&x.estimate!==""?["estimate"]:[])]);
    assertStaffFieldEdits(staffUser,"JobCard",["caseId","status","laborCost"]);
   }
   if(staffUser&&x.action==="editCase")assertStaffFieldEdits(staffUser,"ServiceCase",["issue","priority"]);
@@ -97,8 +98,9 @@ export async function POST(r:NextRequest){
   }
   const result=await auditedSalesWrite(auth.access,async tx=>{
 if(x.action==="create"){
- const brand=String(x.brand||"").trim(),issue=String(x.issue||"").trim(),customerId=String(x.customerId||"");
- if(!issue||issue.length>2000||!customerId||(!x.assetId&&!amcSelection&&!brand))throw Error("Customer, device and reported issue are required.");
+ const brand=String(x.brand||"").trim(),customerId=String(x.customerId||"");
+ if(!customerId||(!x.assetId&&!amcSelection&&!brand))throw Error("Validation: Customer and device are required.");
+ const fields=await serviceCaseIntakeFields(tx,x);
  let asset;
  const selected=amcSelection?await resolveAmcCaseSelection(tx,customerId,x.amcId,x.amcDeviceId):null;
  if(selected){
@@ -135,8 +137,7 @@ if(x.action==="create"){
    await validateRecord(tx,"Asset",asset);
   }
  }
- const serviceCase=await tx.serviceCase.create({data:{customerId,assetId:asset.id,issue,
-  priority:["NORMAL","HIGH","URGENT"].includes(x.priority)?x.priority:"NORMAL",jobs:{create:{}}}});
+ const serviceCase=await tx.serviceCase.create({data:{customerId,assetId:asset.id,...fields,jobs:{create:{}}}});
  const coverage=selected?.coverage??(labService?null:await captureCaseCoverage(tx,serviceCase.id,customerId,asset.id,serviceCase.createdAt));
  if(selected)await saveCaseCoverage(tx,serviceCase.id,selected.coverage);
  if(typeof x.expectedContractId==="string"&&(coverage?.contractId??"")!==x.expectedContractId){
@@ -160,7 +161,7 @@ if(x.action==="addTask"){
 if(x.action==="editCase"){
  if(["DELIVERED","CANCELLED","COMPLETED","CLOSED"].includes(c.status))throw Error("Closed cases cannot be edited.");
  const issue=String(x.issue||"").trim();
- if(!issue||issue.length>2000||!["NORMAL","HIGH","URGENT"].includes(x.priority))throw Error("Enter a reported issue and valid priority.");
+ if(issue.length>2000||!["NORMAL","HIGH","URGENT"].includes(x.priority))throw Error("Enter a reported issue and valid priority.");
  const edited=await tx.serviceCase.update({where:{id:c.id},data:{issue,priority:x.priority}});
  await tx.auditLog.create({data:{action:"REPAIR_CASE_EDITED",entity:"ServiceCase",entityId:c.id,actorId:recordAuditActor(auth.access),
   before:{issue:c.issue,priority:c.priority},after:{issue,priority:x.priority}}});
