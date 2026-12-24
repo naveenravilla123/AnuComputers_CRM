@@ -142,3 +142,19 @@ test("administrator session checks the current profile and preserves the individ
   assert.equal(await exports.validSession(envelope), false);
   assert.equal(await exports.validSession(token), false);
 });
+
+test("service estimate approval belongs to the designated user and cannot be self-approved", () => {
+  const source = ts.transpileModule(read("src/lib/service-approval.ts"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  runInThisContext("(function(exports){" + source + "\n})")(exports);
+  const { mayApproveService } = exports;
+  const request = { submittedBy: "staff:tech", approver: "staff:manager" };
+  assert.equal(mayApproveService(request, "staff:manager"), true);
+  assert.equal(mayApproveService(request, "staff:tech"), false);
+  assert.equal(mayApproveService(request, "staff:another-admin"), false);
+  assert.equal(mayApproveService({ ...request, submittedBy: request.approver }, request.approver), false);
+  assert.equal(mayApproveService({ ...request, approvedAt: "2026-12-24" }, request.approver), false);
+  assert.equal(mayApproveService(undefined, request.approver), false);
+});
