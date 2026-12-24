@@ -58,3 +58,17 @@ export const previousServiceStep: Record<string, string> = {
   QUALITY_CHECK: "REPAIR",
   READY_FOR_PICKUP: "QUALITY_CHECK",
 };
+
+export function nextCaseStep(status: string, covered: boolean) {
+  switch (status) {
+    case "RECEIVED":
+    case "DIAGNOSIS": return covered ? { status: "REPAIR", label: "Start covered service" } :
+      { status: "AWAITING_APPROVAL", label: "Move to approval" };
+    case "AWAITING_APPROVAL": return { status: "REPAIR", label: "Approve and start service" };
+    case "APPROVED": return { status: "REPAIR", label: "Start service" };
+    case "REPAIR":
+    case "QUALITY_CHECK": return { status: "READY_FOR_PICKUP", label: "Mark service complete" };
+    case "READY_FOR_PICKUP": return { status: "DELIVERED", label: "Close case" };
+    default: return null;
+  }
+}

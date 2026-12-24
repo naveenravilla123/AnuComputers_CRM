@@ -69,7 +69,7 @@ const customWorkspaceKey=requestedModule?.match(/^custom:([a-z][a-z0-9_]{0,39})$
 const standardModule = requestedModule?.startsWith("standard:") ? standardWorkspaceModules.get(requestedModule.slice(9)) : undefined;
 const active=requestedModule && (customWorkspaceKey || standardModule || sections.some(section=>section.items.some(([name])=>name===requestedModule))) ? requestedModule : "Dashboard";
 const moduleView = standardModule ?? active;
-const listObject = [...standardWorkspaceModules].find(([, module]) => module === moduleView)?.[0];
+const listObject = moduleView === "Service Cases" ? undefined : [...standardWorkspaceModules].find(([, module]) => module === moduleView)?.[0];
 const [configuredModule, setConfiguredModule] = useState("");
 const showConfiguredList = !!listObject && configuredModule === active;
 const routedRecord=useRoutedRecord(showConfiguredList ? undefined : moduleView==="Customers"?"Customer":moduleView==="Enquiries"?"Lead":undefined);

@@ -279,3 +279,15 @@ test("the existing AMC metadata maps the browser-created fields into service cov
  assert.equal(configuredAmc(row,"2027-01-01").status,"Expired");
  assert.equal(configuredAmc({ ...row, value:{ ...row.value, values:{ customer_name__c:"customer-id" } } },"2026-12-31").status,"Setup required");
 });
+
+test("one case action advances each service stage while preserving the AMC approval distinction", async () => {
+ const { nextCaseStep } = await import("../src/lib/amc-policy");
+ assert.equal(nextCaseStep("RECEIVED", false)?.status, "AWAITING_APPROVAL");
+ assert.equal(nextCaseStep("RECEIVED", true)?.status, "REPAIR");
+ assert.equal(nextCaseStep("AWAITING_APPROVAL", false)?.status, "REPAIR");
+ assert.equal(nextCaseStep("APPROVED", false)?.status, "REPAIR");
+ assert.equal(nextCaseStep("REPAIR", false)?.status, "READY_FOR_PICKUP");
+ assert.equal(nextCaseStep("QUALITY_CHECK", false)?.status, "READY_FOR_PICKUP");
+ assert.equal(nextCaseStep("READY_FOR_PICKUP", true)?.status, "DELIVERED");
+ assert.equal(nextCaseStep("DELIVERED", false), null);
+});
