@@ -1,3 +1,4 @@
+import {canReadStaffField,type StaffAccess} from "./staff-field-access";
 import { relatedColumnKey, resolveTableColumns } from "./table-columns";
 import type { Prisma } from "@prisma/client";
 import { customLayoutFields, defaultCustomLayout, type CustomLayoutDefinition } from "./custom-object-layout";
@@ -62,8 +63,8 @@ export async function pageTabs(db: Prisma.TransactionClient, entity: string, pro
 }
 
 export async function customRelatedLists(db: Prisma.TransactionClient, entity: string, id: string,
-  definitions: Definition[], tabs: RecordTab[], params: URLSearchParams) {
-  return Promise.all(incoming(entity, definitions).filter(list => tabs.some(tab => tab.lists.includes(list.key)))
+  definitions: Definition[], tabs: RecordTab[], params: URLSearchParams, staff?:StaffAccess|null) {
+  return Promise.all(incoming(entity, definitions).filter(list => tabs.some(tab => tab.lists.includes(list.key))&&(!staff||canReadStaffField(staff,list.target,list.field)))
     .map(async ({ field, ...list }) => {
       const prefix = customRecordPrefix + list.target.slice(7) + ".";
       const offset = params.get("list") === list.key ? Math.min(5000, Math.max(0, Number.parseInt(params.get("offset") ?? "", 10) || 0)) : 0;
@@ -77,7 +78,7 @@ export async function customRelatedLists(db: Prisma.TransactionClient, entity: s
       ]);
       const available = target ? customLayoutFields(target).filter(field => field.key !== "lookupId" &&
         !target.fields?.some(item => item.key === field.key && item.type === "LOOKUP")) : [{ key: "name", label: "Record Name" }];
-      const columns = resolveTableColumns(available, ["name"], Array.isArray(settings?.value) ? settings.value as string[] : undefined);
+      const columns = resolveTableColumns(staff?available.filter(field=>canReadStaffField(staff,list.target,field.key)):available, ["name"], Array.isArray(settings?.value) ? settings.value as string[] : undefined);
       const page = rows.slice(0, 50);
       const recordValues = columns.some(column => ["owner", "createdBy", "lastModifiedBy"].includes(column.key))
         ? await resolveRecordAudits(db, page.map(row => row.value)) : page.map(row => row.value);
@@ -92,7 +93,7 @@ export async function customRelatedLists(db: Prisma.TransactionClient, entity: s
     }));
 }
 
-export async function customRecordPage(db: Prisma.TransactionClient, entity: string, id: string, params: URLSearchParams): Promise<RecordPageData | null> {
+export async function customRecordPage(db: Prisma.TransactionClient, entity: string, id: string, params: URLSearchParams,staff?:StaffAccess&{role:string;profileId?:string}): Promise<RecordPageData | null> {
   const object = entity.slice(7);
   const [definitions, row] = await Promise.all([
     customPageDefinitions(db),
@@ -102,12 +103,12 @@ export async function customRecordPage(db: Prisma.TransactionClient, entity: str
   if (!definition || !row) return null;
   const [record, layout, tabs] = await Promise.all([
     resolveRecordAudit(db, row.value),
-    effectiveLayout(db, entity, [], "ADMIN", undefined, defaultCustomLayout(definition)),
-    pageTabs(db, entity, ["ADMIN"], pageCatalog(definitions).find(item => item.key === entity)?.defaults ?? []),
+    effectiveLayout(db, entity, [],staff?.role??"ADMIN",staff?.profileId, defaultCustomLayout(definition)),
+    pageTabs(db, entity, staff?[staff.profileId,staff.role]:["ADMIN"], pageCatalog(definitions).find(item => item.key === entity)?.defaults ?? []),
   ]);
   if (!record) return null;
   const values = record.values as Record<string, unknown> | undefined;
-  const fields = customLayoutFields(definition);
+  const fields = customLayoutFields(definition).filter(field=>!staff||canReadStaffField(staff,entity,field.key));
   const byKey = new Map(fields.map(field => [field.key, field]));
   const lookupByKey = new Map(lookups(definition).map(field => [field.key, field.target]));
   const sections = resolveLayout(layout, [...byKey.keys()], "System Information", {
@@ -121,6 +122,7 @@ export async function customRecordPage(db: Prisma.TransactionClient, entity: str
       const target = lookupByKey.get(key);
       if (!target || typeof value !== "string" || !value) return { label, value };
       const standard = recordPageObjects.includes(target);
+      if(staff&&!canReadStaffField(staff,standard?target:"custom:"+target,"name"))return {label,value:"Related record unavailable"};
       const match = standard ? (await standardRecords(db, target, value, "", 0)).rows[0]
         : (await db.businessSetting.findUnique({ where: { key: customRecordPrefix + target + "." + value } }))?.value as { name?: string } | undefined;
       if (!match) return { label, value: "Related record unavailable" };
@@ -130,10 +132,10 @@ export async function customRecordPage(db: Prisma.TransactionClient, entity: str
         lookup: { entity: standard ? target : "custom:" + target, id: value },
       };
     })) }))),
-    customRelatedLists(db, entity, id, definitions, tabs, params),
+    customRelatedLists(db, entity, id, definitions, tabs, params,staff),
   ]);
   return {
-    title: String(record.name ?? definition.name), objectLabel: definition.name, sections: details,
+    title: String((!staff||canReadStaffField(staff,entity,"name")?record.name:null) ?? definition.name), objectLabel: definition.name, sections: details,
     tabs: tabs.flatMap(tab => {
       const related = tab.lists.flatMap(key => lists.filter(list => list.key === key));
       return related.length ? [{ label: tab.label, lists: related }] : [];

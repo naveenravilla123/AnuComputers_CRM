@@ -29,15 +29,14 @@ export async function GET(request: NextRequest) {
   const id = params.get("id") ?? "";
   const isCustom = /^custom:[a-z][a-z0-9_]{0,39}$/.test(entity);
   if ((!isCustom && !recordPageObjects.includes(entity)) || !id || id.length > 128) return fail("Invalid record", 400);
-  const auth = await authorizeRequest(request, isCustom ? undefined : entity as PermissionObject, "READ");
+  const auth = await authorizeRequest(request, entity as PermissionObject, "READ");
   if (!auth.allowed) return fail(auth.status === 401 ? "Unauthorized" : "Forbidden", auth.status);
   const staff = auth.access.kind === "staff" ? auth.access.user : null;
-  if (isCustom && staff) return fail("Forbidden", 403);
   const canRead = (object: string, field: string) => !staff || canReadStaffField(staff, object, field);
 
   try {
     if (isCustom) {
-      const page = await customRecordPage(prisma, entity, id, params);
+      const page = await customRecordPage(prisma, entity, id, params,staff??undefined);
       return page ? NextResponse.json(page) : fail("Record not found", 404);
     }
     if (staff && !await canAccessServiceRecord(prisma, staff, entity, id)) return fail("Record not found", 404);
@@ -165,7 +164,7 @@ export async function GET(request: NextRequest) {
           columns: selected, rows: page, hasMore: rows.length > 50,
         };
       }));
-    if (!staff) readableLists.push(...await customRelatedLists(prisma, entity, id, definitions, tabs, params));
+    if(!staff||staff.permissions.some(grant=>grant.startsWith("custom:")&&grant.endsWith(":READ")))readableLists.push(...await customRelatedLists(prisma, entity, id, definitions, tabs, params,staff));
     const title = ["name", "number", "issue", "sku"].find(key => canRead(entity, key) && record[key]);
     const result: RecordPageData = {
       title: title ? String(record[title]) : fieldLabel(entity),

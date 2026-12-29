@@ -1,3 +1,7 @@
+import {authorizeRequest} from "@/lib/request-access";
+import {filterStaffRecord} from "@/lib/staff-field-access";
+import {accessibleJobIds,canAccessServiceRecord} from "@/lib/record-sharing";
+import type {PermissionObject} from "@/lib/permissions";
 import { addTableColumnValues } from "@/lib/table-column-values";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -11,7 +15,6 @@ const signedIn = (request: NextRequest) => validSession(request.cookies.get("anu
 import { ensureStandardAudit, standardAuditKey } from "@/lib/standard-audit-installation";
 
 export async function GET(request: NextRequest) {
-  if (!await signedIn(request)) return fail("Unauthorized", 401);
   const params = request.nextUrl.searchParams;
   const entity = params.get("entity") ?? "";
   const id = params.get("id");
@@ -19,7 +22,20 @@ export async function GET(request: NextRequest) {
   const offset = Math.max(0, Math.min(50000, Math.trunc(Number(params.get("offset")) || 0)));
   if (!isStandardObject(entity)) return fail("Unknown standard object", 400);
 
+  const auth=await authorizeRequest(request,entity as PermissionObject,"READ");
+  if(!auth.allowed)return fail(auth.status===401?"Unauthorized":"Forbidden",auth.status);
+  const staff=auth.access.kind==="staff"?auth.access.user:null;
   try {
+    if(staff){
+      const result=await standardRecords(prisma,entity,id,"",offset);
+      const scopedJobs=entity==="Asset"?await accessibleJobIds(prisma,staff):null;
+      const eligible=await Promise.all(result.rows.map(async row=>
+        await canAccessServiceRecord(prisma,staff,entity,String(row.id))&&
+        (scopedJobs===null||await prisma.serviceCase.count({where:{assetId:String(row.id),jobs:{some:{id:{in:scopedJobs}}}}}))?row:null));
+      const rows=eligible.filter(row=>row!==null).map(row=>filterStaffRecord(staff,entity,row));
+      if(id&&!rows.length)return fail("Record not found",404);
+      return NextResponse.json({rows,hasMore:result.hasMore},{headers:{"Cache-Control":"no-store"}});
+    }
     const [{ rows, hasMore }, tracking] = await Promise.all([
       standardRecords(prisma, entity, id, query, offset),
       prisma.businessSetting.findUnique({ where: { key: standardAuditKey } }),

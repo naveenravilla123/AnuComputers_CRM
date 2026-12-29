@@ -1,4 +1,4 @@
-import { customerAmcDevices, customerAmcOptions } from "@/lib/amc-object-intake";
+import { canSelectAmc,customerAmcDevices, customerAmcOptions } from "@/lib/amc-object-intake";
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -29,9 +29,12 @@ export async function GET(request: NextRequest) {
   if (!auth.allowed) return fail("Access required.", auth.status);
   const staff = auth.access.kind === "staff" ? auth.access.user : null;
   const customerId = request.nextUrl.searchParams.get("customerId") ?? "";
-  if (staff && (!customerId || !canReadStaffFields(staff, [
-    ["Asset", "customerId"], ["Asset", "brand"], ["Asset", "model"], ["Asset", "serialNumber"],
-  ]))) return fail("Access required.", 403);
+  if(staff&&!customerId)return fail("Access required.",403);
+  const customAccess=!staff||canSelectAmc(staff);
+  const assetAccess=!staff||canReadStaffFields(staff,[
+    ["Asset","customerId"],["Asset","brand"],["Asset","model"],["Asset","serialNumber"],
+  ]);
+  if(!customAccess&&!assetAccess)return fail("Access required.",403);
   try {
     if (!customerId) {
       const contracts = await amcContracts(prisma);
@@ -40,18 +43,18 @@ export async function GET(request: NextRequest) {
     }
     const amcId = request.nextUrl.searchParams.get("amcId");
     if (amcId !== null) {
-      if (staff) return fail("Access to AMC custom records requires an administrator.", 403);
+      if (!customAccess) return fail("AMC and Device read access is required.", 403);
       const result = await customerAmcDevices(prisma, customerId, amcId);
       return result ? NextResponse.json(result, { headers }) : fail("AMC was not found for this customer.", 404);
     }
     const jobIds = staff ? await accessibleJobIds(prisma, staff) : null;
     const [assets, contracts, amcs] = await Promise.all([
-      prisma.asset.findMany({
+      assetAccess?prisma.asset.findMany({
         where: { customerId, ...(jobIds && { cases: { some: { jobs: { some: { id: { in: jobIds } } } } } }) },
         select: { id: true, brand: true, model: true, serialNumber: true }, orderBy: [{ brand: "asc" }, { model: "asc" }, { id: "asc" }],
-      }),
+      }):[],
       amcContracts(prisma, customerId),
-      staff ? [] : customerAmcOptions(prisma, customerId),
+      customAccess ? customerAmcOptions(prisma, customerId) : [],
     ]);
     const canReadTerms = !staff || canReadStaffFields(staff, [["ServiceCase", "estimate"]]);
     return NextResponse.json({ amcs, assets: assets.map(asset => {

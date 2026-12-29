@@ -16,6 +16,7 @@ import LiveLeads from "@/components/live-leads";
 import LiveQuotes from "@/components/live-quotes";
 import LiveOrders from "@/components/live-orders";
 import LiveBilling, {canUseCheckout} from "@/components/live-billing";
+import {CustomObjectWorkspace} from "@/components/custom-objects";
 import LiveRepairs from "@/components/live-repairs";
 import LiveServiceAdmin from "@/components/live-service-admin";
 import LiveAfterSales from "@/components/live-after-sales";
@@ -75,14 +76,16 @@ const button="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-wh
 
 export default function StaffPortal(){
   const [user,setUser]=useState<User|null>(null),[jobs,setJobs]=useState<Job[]>([]);
+  const [customModules,setCustomModules]=useState<Module[]>([]);
   const [email,setEmail]=useState(""),[password,setPassword]=useState("");
   const [error,setError]=useState(""),[busy,setBusy]=useState(false),[ready,setReady]=useState(false);
-  const moduleParam=useCrmUrl().get("module");
+  const route=useCrmUrl();
+  const moduleParam=route.get("module");
   const requestedModule=moduleParam==="Opportunities"?"Enquiries":moduleParam==="Payments"?"Invoices":moduleParam==="Job Cards"?"Service Cases":moduleParam;
-  const available=useMemo(()=>user?[homeModule,...modules].filter(module=>
+  const available=useMemo(()=>user?[homeModule,...modules,...customModules].filter(module=>
     (!module.technicianOnly||user.role==="TECHNICIAN")&&module.grants.every(grant=>user.permissions.includes(grant))&&
     (module.fields||[]).every(grant=>user.fieldPermissions.includes(grant))
-  ):[],[user]);
+  ):[],[user,customModules]);
 
   const navigation=useWorkspaceNavigation(!!user);
   const sidebar=arrangeNavigation(available,navigation);
@@ -95,14 +98,25 @@ export default function StaffPortal(){
     !!user && canUseCheckout(staffAccessRules(user));
   const [bookRepair,setBookRepair]=useState(false);
   const [attention,setAttention]=useState("");
+  const customRecordEntity=route.get("object")??"";
+  const customRecordId=route.get("record");
+  const showCustomRecord=customRecordEntity.startsWith("custom:")&&!!customRecordId&&
+    !!user?.permissions.includes(customRecordEntity+":READ");
   const routedRecord=useRoutedRecord(active==="Customers"?"Customer":active==="Enquiries"?"Lead":undefined);
 
   const load=useCallback(async()=>{
     setError("");
     const response=await fetch("/api/staff-auth",{cache:"no-store"});
-    if(!response.ok){setUser(null);setJobs([]);return}
+    if(!response.ok){setUser(null);setJobs([]);setCustomModules([]);return}
     const current:User=await response.json();
     setUser(current);
+    if(current.permissions.some(permission=>permission.startsWith("custom:")&&permission.endsWith(":READ"))){
+      const response=await fetch("/api/setup/custom-objects",{cache:"no-store"});
+      const data=response.ok?await response.json():{objects:[]};
+      setCustomModules(data.objects.map((object:{key:string;definition:{name:string}})=>({
+        id:"custom:"+object.key,label:object.definition.name,group:"Custom objects",icon:FileText,grants:["custom:"+object.key+":READ"],
+      })));
+    }else setCustomModules([]);
     if(current.role==="TECHNICIAN"&&current.permissions.includes("JobCard:READ")){
       const jobResponse=await fetch("/api/staff-workspace",{cache:"no-store"});
       if(!jobResponse.ok)throw Error("Unable to load your assigned jobs");
@@ -129,6 +143,7 @@ export default function StaffPortal(){
   function renderModule(){
     if (!available.some(module => module.id === active)) return null;
     const staffAccess={permissions:user?.permissions??[],fieldPermissions:user?.fieldPermissions??[]};
+    if(active.startsWith("custom:"))return <CustomObjectWorkspace key={active} object={active.slice(7)} staffAccess={staffAccess}/>;
     switch(active){
       case "Dashboard":return <div className="space-y-4"><section className="space-y-4 rounded-2xl border bg-white p-5">
         <h2 className="text-lg font-semibold">Start work</h2>
@@ -194,7 +209,7 @@ export default function StaffPortal(){
       </header>
       <div className="mx-auto max-w-[1500px] space-y-5 p-4 sm:p-7">
         {error&&<p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
-        {!active?<section className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm"><h2 className="text-lg font-semibold">No modules assigned yet</h2><p className="mx-auto mt-2 max-w-lg text-sm text-slate-500">Your account is active, but its role profile, custom profile, or permission sets do not currently grant access to an operational module. Contact your CRM administrator to configure access in Setup.</p><p className="mt-4 text-xs text-slate-400">Administrator-only Setup and staff account tools are not available in the staff workspace.</p></section>:<>{active&&<StaffAccessProvider key={JSON.stringify([user.id, user.permissions, user.fieldPermissions])} access={user}>{routedRecord&&<RoutedRecordPage record={routedRecord}/>}<div hidden={!!routedRecord}>{renderModule()}</div></StaffAccessProvider>}</>}
+        {!active?<section className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm"><h2 className="text-lg font-semibold">No modules assigned yet</h2><p className="mx-auto mt-2 max-w-lg text-sm text-slate-500">Your account is active, but its role profile, custom profile, or permission sets do not currently grant access to an operational module. Contact your CRM administrator to configure access in Setup.</p><p className="mt-4 text-xs text-slate-400">Administrator-only Setup and staff account tools are not available in the staff workspace.</p></section>:<>{active&&<StaffAccessProvider key={JSON.stringify([user.id, user.permissions, user.fieldPermissions])} access={user}>{routedRecord&&<RoutedRecordPage record={routedRecord}/>}{showCustomRecord&&<CustomObjectWorkspace key={customRecordEntity+":"+customRecordId} object={customRecordEntity.slice(7)} record={customRecordId!} staffAccess={user}/>}<div hidden={!!routedRecord||showCustomRecord}>{renderModule()}</div></StaffAccessProvider>}</>}
       </div>
     </section>
   </main>;

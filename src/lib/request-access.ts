@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { authorized } from "./api-auth";
 import { getStaffSession } from "./staff-session";
 import { adminSessionAccess, type AdminAccess } from "./session";
-import type { permissionObjects, permissionActions } from "./permissions";
+import type { PermissionObject, permissionActions } from "./permissions";
 import {isStaffWorkspaceRequest} from "./staff-request-context";
 
 export type StaffRequestUser = NonNullable<Awaited<ReturnType<typeof getStaffSession>>>;
@@ -13,7 +13,7 @@ export type RequestAccess =
 
 export async function authorizeAll(
   request: NextRequest,
-  requirements: { object: typeof permissionObjects[number]; action: typeof permissionActions[number] }[],
+  requirements: { object: PermissionObject; action: typeof permissionActions[number] }[],
 ) : Promise<RequestAccess> {
   if (isStaffWorkspaceRequest(request)) {
     const staff = await getStaffSession(request.cookies.get("anu_staff_session")?.value);
@@ -37,7 +37,7 @@ export async function authorizeAll(
 
 export async function authorizeRequest(
   request: NextRequest,
-  object?: typeof permissionObjects[number],
+  object?: PermissionObject,
   action?: typeof permissionActions[number],
 ) {
   return authorizeAll(request, object && action ? [{ object, action }] : []);
@@ -45,7 +45,7 @@ export async function authorizeRequest(
 
 export async function adminOrStaff(
   request: NextRequest,
-  object?: typeof permissionObjects[number],
+  object?: PermissionObject,
   action?: typeof permissionActions[number],
 ) {
   const result = await authorizeRequest(request, object, action);

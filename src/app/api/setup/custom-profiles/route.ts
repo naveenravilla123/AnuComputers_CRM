@@ -1,8 +1,9 @@
+import {technicianServiceAccess} from "@/lib/technician-service-access";
 import { systemAdministratorProfile } from "@/lib/admin-profile";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validSession } from "@/lib/session";
-import { normalizePermissions, permissionCatalog, staffRoles } from "@/lib/permissions";
+import { normalizePermissions, objectPermissionCatalog, staffRoles } from "@/lib/permissions";
 
 import { currentSecurityFields, securityFieldCatalog, validateSecurityFields } from "@/lib/security-field-catalog";
 
@@ -23,19 +24,20 @@ export async function GET(request: NextRequest) {
       ] } }),
       securityFieldCatalog(prisma),
     ]);
+    const catalog=objectPermissionCatalog(fieldCatalog);
     const values = new Map(settings.map(row => [row.key, row.value]));
     const grants = (key: string, fallback: unknown = []) => currentSecurityFields(values.get("setup.fieldSecurity." + key) ?? fallback, fieldCatalog);
     return NextResponse.json({
-      catalog: permissionCatalog,
-      fieldCatalog,
+      catalog,
+      fieldCatalog, technicianService:technicianServiceAccess(fieldCatalog),
       roleProfiles: staffRoles.map(role => ({
         id: role, value: { name: role[0] + role.slice(1).toLowerCase(), role,
-          permissions: normalizePermissions(values.get("setup.profile." + role)), fieldPermissions: grants("profile." + role) },
+          permissions: normalizePermissions(values.get("setup.profile." + role) ?? (role==="TECHNICIAN"?technicianServiceAccess(fieldCatalog).permissions:[]),catalog), fieldPermissions: grants("profile." + role, role==="TECHNICIAN"&&!values.has("setup.profile."+role)?technicianServiceAccess(fieldCatalog).fieldPermissions:[]) },
       })),
       profiles: settings.filter(row => row.key.startsWith(prefix)).map(row => {
         const id = row.key.slice(prefix.length);
         const value = row.value as { name: string; role: string; permissions: string[]; fieldPermissions?: string[] };
-        return { id, value: { ...value, fieldPermissions: grants("custom." + id, value.fieldPermissions) } };
+        return { id, value: { ...value, permissions:normalizePermissions(value.permissions,catalog), fieldPermissions: grants("custom." + id, value.fieldPermissions) } };
       }),
       assignments: Object.fromEntries(settings.filter(row => row.key.startsWith(assignment))
         .map(row => [row.key.slice(assignment.length), row.value])),
@@ -51,12 +53,14 @@ export async function POST(request: NextRequest) {
   try {
     const input = await request.json();
     await prisma.$transaction(async tx => {
+      const fieldCatalog=await securityFieldCatalog(tx);
+      const catalog=objectPermissionCatalog(fieldCatalog);
       if (input.action === "role") {
         const role = staffRoles.find(role => role === input.role);
         if (!role) throw Error("Invalid profile");
-        const permissions = normalizePermissions(input.permissions);
+        const permissions = normalizePermissions(input.permissions,catalog);
         if (!Array.isArray(input.permissions) || input.permissions.some((item: unknown) => typeof item !== "string" || !permissions.includes(item))) throw Error("Invalid permissions");
-        const fieldPermissions = validateSecurityFields(input.fieldPermissions, await securityFieldCatalog(tx));
+        const fieldPermissions = validateSecurityFields(input.fieldPermissions,fieldCatalog);
         for (const [key, value] of [
           ["setup.profile." + role, permissions], ["setup.fieldSecurity.profile." + role, fieldPermissions],
         ] as const) {
@@ -78,12 +82,12 @@ export async function POST(request: NextRequest) {
         const security = "setup.fieldSecurity.profile." + role;
         const rows = await tx.businessSetting.findMany({ where: { key: { in: [source, security] } } });
         const requested = input.permissions ?? rows.find(row => row.key === source)?.value ?? [];
-        const permissions = normalizePermissions(requested);
+        const permissions = normalizePermissions(requested,catalog);
         if (!Array.isArray(requested) || requested.some(item => !permissions.includes(item))) throw Error("Invalid permissions");
         const grants = rows.find(row => row.key === security)?.value;
         const fieldPermissions = input.fieldPermissions === undefined
           ? prior?.fieldPermissions ?? (Array.isArray(grants) ? grants.filter(item => typeof item === "string") : [])
-          : validateSecurityFields(input.fieldPermissions, await securityFieldCatalog(tx));
+          : validateSecurityFields(input.fieldPermissions,fieldCatalog);
         const value = { name: name.trim(), role, permissions, fieldPermissions };
         await tx.businessSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
         if (input.fieldPermissions !== undefined) {

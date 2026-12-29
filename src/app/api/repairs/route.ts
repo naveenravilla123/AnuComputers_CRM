@@ -3,7 +3,7 @@ import { bootstrapAdministratorId, bootstrapAdministratorName } from "@/lib/admi
 import { approvalPrefix, approverKey, mayApproveService, saveServiceApproval, type ServiceApproval } from "@/lib/service-approval";
 import { adminSessionAccess } from "@/lib/session";
 import { serviceCaseIntakeFields } from "@/lib/service-case-input";
-import { resolveAmcCaseSelection } from "@/lib/amc-object-intake";
+import { canSelectAmc, resolveAmcCaseSelection } from "@/lib/amc-object-intake";
 import { isFullyCovered, nextCaseStep, previousServiceStep } from "@/lib/amc-policy";
 import { billableServiceSubtotal, captureCaseCoverage, readCaseCoverage, saveCaseCoverage } from "@/lib/amc-records";
 import { auditedSalesWrite, recordAuditActor } from "@/lib/sales-audit";
@@ -60,7 +60,7 @@ export async function GET(r:NextRequest){
   const candidates=admin?await prisma.staff.findMany({where:{active:true,role:{not:"TECHNICIAN"}},select:{id:true,name:true},orderBy:{name:"asc"}}):[];
   const approverOptions=(await Promise.all(candidates.map(async user=>await canReceiveApproval(user.id)?user:null))).filter(user=>user!==null);
   if(admin&&process.env.CRM_ADMIN_EMAIL)approverOptions.unshift({id:bootstrapAdministratorId,name:bootstrapAdministratorName(null)});
-  const result={customers,cases,technicians,products,branches,canManageAmc:auth.access.kind==="admin"};
+  const result={customers,cases,technicians,products,branches,canManageAmc:auth.access.kind==="admin",canSelectAmc:auth.access.kind==="admin"||canSelectAmc(auth.access.user)};
   const visible=auth.access.kind==="staff"?filterStaffResponse(auth.access.user,result,{customers:"Customer",cases:"ServiceCase",technicians:"Staff",products:"Product",branches:"Branch"}):result;
   const termsVisible=auth.access.kind==="admin"||canReadStaffFields(auth.access.user,[["ServiceCase","estimate"]]);
   return NextResponse.json({...visible, ...(admin&&{approverOptions,defaultApprover:setting?.value??""}),cases:visible.cases.map(row=>{
@@ -128,7 +128,7 @@ export async function POST(r:NextRequest){
   const auth=await authorizeAll(r,requirements);
   if(!auth.allowed)return fail(auth.status===401?"Unauthorized":"Forbidden",auth.status);
   const staffUser=auth.access.kind==="staff"?auth.access.user:undefined;
-  if(staffUser&&amcSelection)return fail("Access to AMC custom records requires an administrator.",403);
+  if(staffUser&&amcSelection&&!canSelectAmc(staffUser))return fail("AMC and Device read access is required.",403);
   if(staffUser&&x.action==="prepareCase")return fail("Administrator access required",403);
   if(staffUser&&x.action!=="create"&&!await canAccessServiceCase(prisma,staffUser,String(x.id||"")))return fail("Forbidden: record access required",403);
   if(staffUser&&x.action==="create"){

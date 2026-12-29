@@ -1,5 +1,6 @@
 "use client";
 
+import {canEditStaffField,canReadStaffField,type StaffAccess} from "@/lib/staff-field-access";
 import { Pencil, Plus } from "lucide-react";
 import RecordDialog from "./record-dialog";
 import { useEffect, useState } from "react";
@@ -68,6 +69,7 @@ const button = "rounded bg-indigo-600 px-3 py-2 text-white disabled:opacity-50";
 type StandardField = { id: string; entity: string; key: string; label: string; type: string; required: boolean; options: string[] };
 type Props = {
   workspaceObject?: string;
+  staffAccess?: StaffAccess;
   workspaceRecord?: string;
   settings: {key:string;value:unknown}[];
   standardFields: StandardField[];
@@ -78,12 +80,12 @@ type Props = {
 };
 const emptyField = { key: "", label: "", type: "TEXT", required: false, options: "", target: "" };
 
-export function CustomObjectWorkspace({ object, record }: { object: string; record?: string }) {
-  return <CustomObjects workspaceObject={object} workspaceRecord={record} settings={[]} standardFields={[]} editableObjects={[]}
+export function CustomObjectWorkspace({ object, record, staffAccess }: { object: string; record?: string; staffAccess?:StaffAccess }) {
+  return <CustomObjects workspaceObject={object} workspaceRecord={record} staffAccess={staffAccess} settings={[]} standardFields={[]} editableObjects={[]}
     fieldTypes={[]} onFieldSave={async () => false} busy={false}/>;
 }
 
-export default function CustomObjects({ workspaceObject, workspaceRecord, settings, standardFields, editableObjects, fieldTypes, onFieldSave, busy: setupBusy }: Props) {
+export default function CustomObjects({ workspaceObject, workspaceRecord, staffAccess, settings, standardFields, editableObjects, fieldTypes, onFieldSave, busy: setupBusy }: Props) {
   const route = useCrmUrl();
   const shortcut = workspaceObject ? null : route.get("customObject");
   const [objectSection, setObjectSection] = useState<"fields"|"records"|"columns">("fields");
@@ -166,16 +168,28 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
     }
   }
 
+  const entity="custom:"+object;
+  const canCreate=!staffAccess||staffAccess.permissions.includes(entity+":CREATE");
+  const canEdit=!staffAccess||staffAccess.permissions.includes(entity+":EDIT");
+  const canDelete=!!staffAccess&&staffAccess.permissions.includes(entity+":DELETE");
+  const canWriteField=(key:string)=>!staffAccess||canEditStaffField(staffAccess,entity,key);
+  const canReadField=(key:string)=>!staffAccess||canReadStaffField(staffAccess,entity,key);
   const editRecord = ({ id, record }: RecordRow) => {
     setError("");
-    setDraft({ id, name: record.name, lookupId: record.lookupId ?? "", values: record.values ?? {} });
+    setDraft({ id, name: record.name??"", lookupId: record.lookupId ?? "", values: record.values ?? {} });
   };
 
   const closeEditor = () => { setCreateOpen(false); resetRecord(); setError(""); };
   const editorTitle = (current: CustomObject) => (draft.id ? "Edit " : "New ") + current.definition.name;
   const submitRecord: React.FormEventHandler<HTMLFormElement> = event => {
     event.preventDefault();
-    void save({ action: "save", object, ...draft });
+    const payload=staffAccess?{
+      ...(draft.id&&{id:draft.id}),
+      ...(canWriteField("name")&&{name:draft.name}),
+      ...(canWriteField("lookupId")&&{lookupId:draft.lookupId}),
+      values:Object.fromEntries(Object.entries(draft.values).filter(([key])=>canWriteField(key))),
+    }:draft;
+    void save({ action: "save", object, ...payload });
   };
   const recordFields = (current: CustomObject) => <MetadataFields sections={layoutSections} fields={[
           {key:"name",label:current.definition.recordName?.label ?? "Record Name",type:"TEXT",required:true},
@@ -184,13 +198,13 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
             ...field, type:normalizeFieldType(field.type), required:!!field.required,
             options:field.type==="LOOKUP" ? [field.target] : field.options,
           })),
-        ]} values={{ ...draft.values, name:draft.name, lookupId:draft.lookupId }}
+        ].filter(field=>canReadField(field.key)).map(field=>({...field,editable:canWriteField(field.key)}))} values={{ ...draft.values, name:draft.name, lookupId:draft.lookupId }}
           onChange={(key,value)=>setDraft(previous=>key==="name"||key==="lookupId"
             ? { ...previous, [key]:String(value) }
             : { ...previous, values:{...previous.values,[key]:value} })}
           renderCustomField={field=>field.key==="name"
             ? <label>{field.label}<input className={input} required={current.definition.recordName?.type !== "AUTO_NUMBER"}
-              readOnly={current.definition.recordName?.type === "AUTO_NUMBER"} placeholder={current.definition.recordName?.type === "AUTO_NUMBER" ? "Assigned on save" : undefined}
+              readOnly={!canWriteField("name")||current.definition.recordName?.type === "AUTO_NUMBER"} placeholder={current.definition.recordName?.type === "AUTO_NUMBER" ? "Assigned on save" : undefined}
               maxLength={100} value={draft.name}
               onChange={event=>setDraft(previous=>({...previous,name:event.target.value}))}/></label>
             : null}/>;
@@ -199,14 +213,14 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
       {!workspaceObject && <h4 className="border-t pt-4 font-semibold">Records</h4>}
       {workspaceObject && !recordId && <header className="flex items-center justify-between gap-3">
         <h2 className="font-semibold">Records</h2>
-        <button type="button" className={`${button} inline-flex items-center gap-2`} onClick={() => { closeEditor(); setCreateOpen(true); }}>
+        {canCreate&&<button type="button" className={`${button} inline-flex items-center gap-2`} onClick={() => { closeEditor(); setCreateOpen(true); }}>
           <Plus size={16} aria-hidden="true"/>New {current.definition.name}
-        </button>
+        </button>}
       </header>}
-      {workspaceObject && !recordId && <details><summary className="cursor-pointer text-sm">Configure list columns</summary>
+      {workspaceObject && !recordId && !staffAccess && <details><summary className="cursor-pointer text-sm">Configure list columns</summary>
         <TableColumnsSetup entity={"custom:" + object}/></details>}
       {recordId && <RecordPage record={{ entity: "custom:" + object, id: recordId }} revision={revision}
-        onClose={closeCrmRecord} onEdit={selectedRecord ? () => editRecord(selectedRecord) : undefined}/>}
+        onClose={closeCrmRecord} onEdit={canEdit&&selectedRecord ? () => editRecord(selectedRecord) : undefined}/>}
       {workspaceObject ? (createOpen || draft.id) && <RecordDialog label={editorTitle(current)} onSubmit={submitRecord}
         actions={<><button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={closeEditor}>Cancel</button>
           <button type="submit" className={button} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
@@ -220,11 +234,13 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
       </form>}
       {(!workspaceObject || !recordId) && <CustomRecordTable rows={data.records} columns={resolveTableColumns(customColumns?.available ??
         [{key:"name",label:current.definition.recordName?.label ?? "Record Name"},{key:"owner",label:"Owner"},{key:"createdBy",label:"Created By"},{key:"lastModifiedBy",label:"Last Modified By"}],
-        ["name","owner","createdBy","lastModifiedBy"], customColumns?.keys)}
+        ["name","owner","createdBy","lastModifiedBy"], customColumns?.keys).filter(column=>canReadField(column.key.replace(/^field:/,"")))}
         onOpen={id => {
           resetRecord();
           openCrmRecord({ entity: "custom:" + object, id });
-        }} onEdit={editRecord}/>}
+        }} onEdit={canEdit?editRecord:undefined} onDelete={canDelete?row=>{
+          if(window.confirm("Delete this record?"))void save({action:"deleteRecord",object,id:row.id});
+        }:undefined}/>}
   </>;
 
   if (workspaceObject) return <section className="space-y-4 rounded-xl border bg-white p-5">
@@ -435,18 +451,18 @@ export default function CustomObjects({ workspaceObject, workspaceRecord, settin
   </section>;
 }
 
-function CustomRecordTable({ rows, columns, onOpen, onEdit }: {
-  rows: RecordRow[]; columns: {key:string;label:string}[]; onOpen: (id:string)=>void; onEdit: (row:RecordRow)=>void;
+function CustomRecordTable({ rows, columns, onOpen, onEdit, onDelete }: {
+  rows: RecordRow[]; columns: {key:string;label:string}[]; onOpen: (id:string)=>void; onEdit?: (row:RecordRow)=>void; onDelete?: (row:RecordRow)=>void;
 }) {
   return <div className="overflow-x-auto rounded border"><table className="w-full min-w-[640px] text-left text-sm">
     <thead className="bg-slate-50"><tr>{columns.map(column=><th key={column.key} scope="col" className="p-2">{column.label}</th>)}
       <th scope="col" className="p-2">Actions</th></tr></thead>
     <tbody>{rows.map(row=><tr key={row.id} className="border-t">
       {columns.map(({key})=><td key={key} className="p-2">{key==="name"
-        ? <button type="button" className="font-medium text-indigo-700" onClick={()=>onOpen(row.id)}>{row.record.name}</button>
+        ? row.record.name&&<button type="button" className="font-medium text-indigo-700" onClick={()=>onOpen(row.id)}>{row.record.name}</button>
         : formatTableCell(key.startsWith("field:") ? row.record.values?.[key.slice(6)] : row.record[key as keyof RecordRow["record"]])}</td>)}
-      <td className="space-x-3 p-2">{!columns.some(column=>column.key==="name")&&<button type="button" className="text-indigo-700" onClick={()=>onOpen(row.id)}>Open</button>}
-        <button type="button" className="text-indigo-700" aria-label={`Edit ${row.record.name}`} title="Edit record" onClick={()=>onEdit(row)}><Pencil size={16} aria-hidden="true"/></button></td>
+      <td className="space-x-3 p-2">{(!row.record.name||!columns.some(column=>column.key==="name"))&&<button type="button" className="text-indigo-700" onClick={()=>onOpen(row.id)}>Open</button>}
+        {onEdit&&<button type="button" className="text-indigo-700" aria-label={`Edit ${row.record.name||"record"}`} title="Edit record" onClick={()=>onEdit(row)}><Pencil size={16} aria-hidden="true"/></button>}{onDelete&&<button type="button" className="text-red-700" onClick={()=>onDelete(row)}>Delete</button>}</td>
     </tr>)}</tbody>
   </table>{!rows.length&&<p className="p-3 text-slate-500">No records found.</p>}</div>;
 }

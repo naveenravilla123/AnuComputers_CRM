@@ -1,3 +1,4 @@
+import {canReadStaffFields,type StaffAccess} from "./staff-field-access";
 import type { Prisma } from "@prisma/client";
 import { serviceDate, type Coverage } from "./amc-policy";
 
@@ -5,6 +6,12 @@ const amcPrefix = "custom.record.amc__c.";
 const devicePrefix = "custom.record.device__c.";
 const customerField = "customer_name__c";
 const parentField = "amc_name__c";
+export const amcIntakeFields:Record<string,string[]>={
+ "custom:amc__c":["name",customerField,"coverage_start_date__c","coverage_end_date__c","service_visit_fee__c","labour_included__c","parts_included__c"],
+ "custom:device__c":["name",parentField,"device_type__c","pc_serial_number__c"],
+};
+export const canSelectAmc=(user:StaffAccess)=>canReadStaffFields(user,Object.entries(amcIntakeFields)
+ .flatMap(([entity,fields])=>fields.map(field=>[entity,field] as [string,string])));
 type Db = Prisma.TransactionClient;
 type CustomRow = { key: string; value: Prisma.JsonValue };
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";

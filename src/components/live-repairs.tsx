@@ -12,7 +12,7 @@ import {SalesTable,SalesFilters,statusLabel} from "./sales-table";
 import RepairHistory from "./repair-history";
 type Job={id:string;status:string;diagnosis:string|null;notes:string|null;laborCost:string;technicianId:string|null;technician:{name:string}|null;parts:{id:string;qty:number;cost:string;product:{name:string}}[]};
 type Repair={id:string;service?:Job|null;device?:Repair["asset"];approval?:ServiceApproval|null;canApprove?:boolean;amcCovered?:boolean;coverage?:Coverage|null;issue:string;status:string;priority:string;estimate:string|null;customer:{name:string;phone:string};asset:{id:string;brand:string;model:string;serialNumber:string;condition:string;receivedAccessories:string}|null;jobs:Job[];invoices:{id:string;number:string}[]};
-type Data={canManageAmc?:boolean;approverOptions?:{id:string;name:string}[];defaultApprover?:string;customers:{id:string;name:string;phone:string}[];cases:Repair[];technicians:{id:string;name:string}[];products:{id:string;name:string;sku:string;price:string}[];branches:{id:string;name:string}[]};
+type Data={canManageAmc?:boolean;canSelectAmc?:boolean;approverOptions?:{id:string;name:string}[];defaultApprover?:string;customers:{id:string;name:string;phone:string}[];cases:Repair[];technicians:{id:string;name:string}[];products:{id:string;name:string;sku:string;price:string}[];branches:{id:string;name:string}[]};
 const field="w-full rounded-xl border bg-white p-3 text-sm",btn="rounded-xl bg-[#00535b] px-4 py-2 text-white disabled:opacity-50";
 const blank={serviceType:"LAB",customerId:"",amcId:"",amcDeviceId:"",brand:"",serialNumber:"",issue:"",priority:"",estimate:""};
 export default function LiveRepairs({initialIntake=false}:{initialIntake?:boolean}){const [data,setData]=useState<Data>({customers:[],cases:[],technicians:[],products:[],branches:[]}),[form,setForm]=useState(blank),[selected,setSelected]=useState(""),[details,setDetails]=useState({diagnosis:"",laborCost:"0",estimate:"0",technicianId:""}),[productId,setProduct]=useState(""),[branchId,setBranch]=useState(""),[qty,setQty]=useState("1"),[taxRate,setTax]=useState("0"),[requestId,setRequest]=useState(""),[query,setQuery]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
@@ -78,7 +78,7 @@ return <section className="space-y-5">{error&&<p role="alert" className="rounded
 <label className="block text-sm">Service type<select className={field} value={form.serviceType}
  onChange={event=>setForm({...form,serviceType:event.target.value,amcId:"",amcDeviceId:"",brand:"",serialNumber:""})}>
  <option value="LAB">Lab Service · Pay per repair</option>
- {data.canManageAmc&&<option value="AMC">AMC Service · Use the customer’s plan</option>}
+ {data.canSelectAmc&&<option value="AMC">AMC Service · Use the customer’s plan</option>}
 </select></label>
 {form.serviceType==="AMC"&&form.customerId&&<>
 <label className="block text-sm">AMC plan<select className={field} required value={form.amcId}

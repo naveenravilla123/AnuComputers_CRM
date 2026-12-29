@@ -81,7 +81,8 @@ test("effective permissions use the assigned profile and only assigned permissio
     const initialize = runInThisContext(`(function(exports, require) {${source}\n})`);
     initialize(exports, name => {
       if (name === "./admin-profile") return { systemAdministratorProfile: "system-administrator" };
-      if (name === "./setup-metadata") return { recordLayoutFields: () => [{key:"name"}] };
+      if (name === "./security-field-catalog") return { securityFieldCatalog: async () => ({Customer:[{key:"name",editable:true}]}) };
+      if (name === "./technician-service-access") return {technicianServiceAccess:()=>({permissions:[],fieldPermissions:[]})};
       assert.equal(name, "@/lib/prisma");
       return {prisma};
     });

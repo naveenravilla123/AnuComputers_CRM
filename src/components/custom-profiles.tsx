@@ -6,7 +6,7 @@ import AccessEditor from "./access-editor";
 
 type Access = { name: string; role: string; permissions: string[]; fieldPermissions: string[] };
 type Profile = { id: string; value: Access };
-type Data = { profiles: Profile[]; roleProfiles: Profile[]; catalog: string[]; fieldCatalog: SecurityFieldCatalog };
+type Data = { profiles: Profile[]; roleProfiles: Profile[]; catalog: string[]; fieldCatalog: SecurityFieldCatalog; technicianService: Pick<Access,"permissions"|"fieldPermissions"> };
 type Draft = Access & { id: string; mode: "custom" | "role" | "clone" | "new" | "admin" };
 
 const field = "mt-1 block w-full rounded-lg border p-2";
@@ -82,6 +82,11 @@ export default function CustomProfiles() {
           {data.roleProfiles.map(profile=><option key={profile.id} value={profile.id}>{profile.value.name}</option>)}
         </select></label>
       </div>}
+      {draft.role==="TECHNICIAN"&&draft.mode!=="admin"&&<button type="button" className={secondary} disabled={busy} onClick={()=>
+        setDraft({...draft,permissions:[...new Set([...draft.permissions,...data.technicianService.permissions])],
+          fieldPermissions:[...new Set([...draft.fieldPermissions,...data.technicianService.fieldPermissions])]})}>
+        Add Service Case permissions
+      </button>}
       <AccessEditor key={draft.mode} catalog={data.catalog} fieldCatalog={data.fieldCatalog}
         permissions={draft.permissions} fieldPermissions={draft.fieldPermissions} readOnly={draft.mode === "admin" || busy}
         onObjects={permissions=>setDraft({ ...draft, permissions })} onFields={fieldPermissions=>setDraft({ ...draft, fieldPermissions })}/>

@@ -1,11 +1,15 @@
+import {customLayoutFields,type CustomLayoutDefinition} from "./custom-object-layout";
 import type { Prisma } from "@prisma/client";
 import { isRecordSystemField, recordLayoutFields, standardCatalog } from "./setup-metadata";
 
 export type SecurityFieldCatalog = Record<string, { key: string; label: string; editable: boolean }[]>;
 
 export async function securityFieldCatalog(db: Prisma.TransactionClient): Promise<SecurityFieldCatalog> {
-  const fields = await db.customField.findMany({ select: { entity: true, key: true, label: true } });
-  return Object.fromEntries(Object.keys(standardCatalog).map(entity => [
+  const [fields,definitions]=await Promise.all([
+    db.customField.findMany({select:{entity:true,key:true,label:true}}),
+    db.businessSetting.findMany({where:{key:{startsWith:"setup.customObject."}}}),
+  ]);
+  return Object.fromEntries([...Object.keys(standardCatalog).map(entity => [
     entity,
     [...recordLayoutFields(entity).map(field => ({
       key: field.key, label: "label" in field && typeof field.label === "string" ? field.label : undefined,
@@ -13,7 +17,12 @@ export async function securityFieldCatalog(db: Prisma.TransactionClient): Promis
       key: field.key, label: field.label ?? field.key,
       editable: !isRecordSystemField(field.key),
     })),
-  ]));
+  ] as const),...definitions.map(row=>{
+    const definition=row.value as CustomLayoutDefinition;
+    return ["custom:"+row.key.slice("setup.customObject.".length),customLayoutFields(definition).map(field=>({
+      key:field.key,label:field.label,editable:field.kind!=="System"&&(field.key!=="name"||definition.recordName?.type!=="AUTO_NUMBER"),
+    }))] as const;
+  })]);
 }
 
 

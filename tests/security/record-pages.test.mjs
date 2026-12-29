@@ -27,6 +27,7 @@ const customFields = load("src/lib/custom-object-fields.ts", name => {
 const customLayouts = load("src/lib/custom-object-layout.ts", () => customFields);
 const layoutRuntime = load("src/lib/effective-layout.ts", () => metadata);
 const customPages = load("src/lib/custom-record-pages.ts", name => ({
+  "./staff-field-access":fieldAccess,
   "./custom-object-layout": customLayouts,
   "./table-columns": load("src/lib/table-columns.ts"),
   "./effective-layout": layoutRuntime,
@@ -81,6 +82,12 @@ test("custom record page uses exact ID, assigned layout, lookup labels, audit fi
   assert.deepEqual(result.tabs.map(({ label, lists }) => [label, lists[0].target, lists[0].rows]), [
     ["Service visits", "custom:visit__c", [{ id: "visit-51", name: "Visit 51" }]],
   ]);
+  const limited=await customPages.customRecordPage(db,"custom:amc__c",id,new URLSearchParams(),{
+    role:"TECHNICIAN", permissions:["custom:amc__c:READ"],fieldPermissions:["custom:amc__c:name:READ"],
+  });
+  assert.equal(limited.title,"Annual AMC");
+  assert.deepEqual(limited.sections.flatMap(section=>section.fields.map(field=>field.label)),["Record Name"]);
+  assert.deepEqual(limited.tabs,[]);
   const objects = customPages.pageCatalog([{ ...amc, key: "amc__c" }, { ...visit, key: "visit__c" }]);
   assert.ok(objects.find(object => object.key === "Customer").relations.some(relation => relation.key === "child:amc__c:customer__c"));
 });
@@ -341,4 +348,37 @@ test("audit names use user identity and do not infer staff from a legacy profile
   assert.deepEqual(await auditDetails.resolveRecordAudit(db, {
     owner: staffId, createdBy: "Administrator", lastModifiedBy: "profile.SALES",
   }), { owner: "Named User", createdBy: "Naveen Ravilla", lastModifiedBy: "Unknown user" });
+});
+
+
+test("custom field catalog supports namespaced grants and read-only system fields", async ()=>{
+ const security=load("src/lib/security-field-catalog.ts",name=>name==="./custom-object-layout"?customLayouts:metadata);
+ const result=await security.securityFieldCatalog({
+   customField:{findMany:async()=>[{entity:"Customer",key:"extra__c",label:"Extra"}]},
+   businessSetting:{findMany:async()=>[{key:"setup.customObject.amc__c",value:{
+     name:"AMC",fields:[{key:"renewal__c",label:"Renewal date"}],recordName:{type:"AUTO_NUMBER"},
+   }}]},
+ });
+ assert.ok(result.Customer.some(field=>field.key==="extra__c"&&field.editable));
+ assert.ok(result["custom:amc__c"].some(field=>field.key==="name"&&!field.editable));
+ const pair=["custom:amc__c:renewal__c:READ","custom:amc__c:renewal__c:EDIT"];
+ assert.deepEqual(security.validateSecurityFields(pair,result),pair);
+ assert.throws(()=>security.validateSecurityFields(["custom:amc__c:owner:EDIT"],result),/Invalid field permissions/);
+});
+
+test("technician preset includes case workflow and read-only AMC intake, without approval or stock administration",()=>{
+ const amcFields={"custom:amc__c":["name","coverage_start_date__c"],"custom:device__c":["name","pc_serial_number__c"]};
+ const {technicianServiceAccess}=load("src/lib/technician-service-access.ts",()=>({amcIntakeFields:amcFields}));
+ const fields=(...keys)=>keys.map(key=>({key,editable:true}));
+ const result=technicianServiceAccess({
+   ServiceCase:fields("issue","estimate","status"),JobCard:fields("diagnosis","laborCost"),Stock:fields("qty"),
+   "custom:amc__c":fields("name","coverage_start_date__c"),"custom:device__c":fields("name","pc_serial_number__c"),
+ });
+ assert.ok(result.permissions.includes("ServiceCase:CREATE"));
+ assert.ok(result.fieldPermissions.includes("JobCard:diagnosis:EDIT"));
+ assert.ok(result.fieldPermissions.includes("custom:device__c:pc_serial_number__c:READ"));
+ assert.equal(result.permissions.includes("Stock:EDIT"),false);
+ assert.equal(result.permissions.includes("Asset:CREATE"),false);
+ assert.equal(result.permissions.some(permission=>permission.endsWith(":DELETE")),false);
+ assert.equal(result.fieldPermissions.some(permission=>permission.startsWith("custom:")&&permission.endsWith(":EDIT")),false);
 });
