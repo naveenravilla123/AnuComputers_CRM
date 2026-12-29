@@ -31,7 +31,15 @@ function writeCrmUrl(changes: Record<string, string | null>, parents: string[] =
 }
 
 export function navigateModule(module: string) {
-  writeCrmUrl({ module, serviceView: null, setup: null, customObject: null, object: null, record: null, tab: null });
+  writeCrmUrl({ module, paymentInvoice: null, serviceView: null, setup: null, customObject: null, object: null, record: null, tab: null });
+}
+
+export function openInvoicePayments(id:string) {
+  writeCrmUrl({module:"Invoices",paymentInvoice:id,object:null,record:null,tab:null,serviceView:null});
+}
+
+export function closeInvoicePayments() {
+  writeCrmUrl({paymentInvoice:null});
 }
 
 export function navigateSetup(section: string) {

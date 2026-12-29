@@ -69,4 +69,4 @@ export type RecordPageData = {
     rows: { id: string; [key: string]: unknown }[]; hasMore: boolean }[] }[];
 };
 
-export const recordFieldsObjects=["Customer","Lead","Product","SalesOrder","Quote","ServiceCase","JobCard","Asset","Invoice","Supplier","Stock","PurchaseOrder","Payment","Branch"];
+export const recordFieldsObjects=["Customer","Lead","Product","SalesOrder","Quote","ServiceCase","JobCard","Asset","Invoice","Supplier","Stock","PurchaseOrder","Payment","Branch","Warranty"];

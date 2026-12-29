@@ -1,12 +1,13 @@
 "use client";
 
+import {openInvoicePayments} from "@/lib/crm-navigation";
 import { Pencil } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { layoutColumns } from "@/lib/record-layout";
 import { fieldLabel } from "@/lib/setup-metadata";
 import { recordFieldsObjects, recordPageObjects, type RecordPageData } from "@/lib/record-pages";
 import CustomValues from "./custom-values";
-import { useStaffAccess } from "./staff-access-context";
+import { canCollectInvoicePayment,useStaffAccess } from "./staff-access-context";
 
 import { closeCrmRecord, navigateRecordTab, openCrmRecord, useCrmUrl, type RecordRef } from "@/lib/crm-navigation";
 const display = (value: unknown) => value == null || value === "" ? "—"
@@ -85,6 +86,7 @@ export default function RecordPage({ record, onClose, onEdit, actions, revision:
           <h2 className="break-words text-xl font-semibold text-slate-950">{data.title}</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">{actions}
+          {current.entity==="Invoice"&&canCollectInvoicePayment(access)&&<button type="button" className="rounded-lg border bg-white px-4 py-2" onClick={()=>openInvoicePayments(current.id)}>Payments</button>}
           {data.quoteExpiry !== undefined && <button type="button" className="rounded-lg border bg-white px-4 py-2"
             onClick={() => { setQuoteError("");setQuoteExpiry(data.quoteExpiry ?? ""); }}>Edit quotation</button>}{editRecord && <button type="button" className="rounded-lg border bg-white px-4 py-2" onClick={editRecord}>{onEdit ? "Edit" : "Edit record fields"}</button>}</div>
       </header>

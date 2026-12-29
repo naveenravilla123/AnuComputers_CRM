@@ -26,3 +26,8 @@ export function staffAccessRules(access: StaffAccess | null){
       !access||canEditStaffField(access,entity,field),
   };
 }
+
+export function canCollectInvoicePayment(access:ReturnType<typeof staffAccessRules>){
+  return access.can("Payment","CREATE")&&access.can("Payment","READ")&&["invoiceId","amount","method","reference"].every(key=>access.canEdit("Payment",key))&&
+    access.can("Invoice","EDIT")&&access.can("Invoice","READ")&&access.canEdit("Invoice","status")&&access.canRead("Invoice","total")&&access.canRead("Payment","amount");
+}

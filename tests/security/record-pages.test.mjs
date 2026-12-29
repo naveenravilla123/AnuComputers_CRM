@@ -382,3 +382,15 @@ test("technician preset includes case workflow and read-only AMC intake, without
  assert.equal(result.permissions.some(permission=>permission.endsWith(":DELETE")),false);
  assert.equal(result.fieldPermissions.some(permission=>permission.startsWith("custom:")&&permission.endsWith(":EDIT")),false);
 });
+
+test("standard record edits validate business fields and protect financial and workflow state",()=>{
+ const {parseStandardRecordChanges,editableRecordFields}=load("src/lib/standard-record-edit.ts");
+ assert.deepEqual(parseStandardRecordChanges("Customer",{phone:" 9999999999 ",email:""}),{phone:"9999999999",email:null});
+ assert.deepEqual(parseStandardRecordChanges("Stock",{reorderPoint:5}),{reorderPoint:5});
+ assert.throws(()=>parseStandardRecordChanges("Stock",{reorderPoint:-1}),/Invalid value/);
+ assert.throws(()=>parseStandardRecordChanges("Invoice",{status:"PAID"}),/managed by its workflow/);
+ assert.throws(()=>parseStandardRecordChanges("Payment",{amount:100}),/managed by its workflow/);
+ assert.throws(()=>parseStandardRecordChanges("ServiceCase",{status:"DELIVERED"}),/managed by its workflow/);
+ assert.throws(()=>parseStandardRecordChanges("Customer",{owner:"admin"}),/managed by its workflow/);
+ assert.equal(editableRecordFields("Product").brand.max,150);
+});
